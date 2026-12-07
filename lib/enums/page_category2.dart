@@ -14,21 +14,31 @@ extension PageCategoryExtension on PageCategory {
   String get label {
     switch (this) {
       case PageCategory.deviceConnection:
-        return '设备连接';
+        return '设备';
       case PageCategory.screenMirroring:
-        return '屏幕镜像';
+        return '投屏';
       case PageCategory.appManagement:
-        return '应用管理';
+        return '应用';
       case PageCategory.deviceOperations:
-        return '设备操作';
+        return '设备控制';
       case PageCategory.superScreenshot:
-        return '超级截屏';
+        return '截图';
       case PageCategory.fileManager:
-        return '文件管理';
+        return '文件';
       case PageCategory.settings:
         return '设置';
     }
   }
+
+  String get description => switch (this) {
+    PageCategory.deviceConnection => '连接、授权和切换你的 Android 设备',
+    PageCategory.screenMirroring => '在电脑上操控手机，使用独立窗口投屏',
+    PageCategory.appManagement => '安装 APK、查找应用与管理运行状态',
+    PageCategory.deviceOperations => '导航按键、音量与常用设备控制',
+    PageCategory.superScreenshot => '捕获设备画面，查看截图与历史记录',
+    PageCategory.fileManager => '浏览设备存储，上传和下载文件',
+    PageCategory.settings => '管理外观、默认行为与运行环境',
+  };
 
   IconData get icon {
     switch (this) {

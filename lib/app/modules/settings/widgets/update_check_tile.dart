@@ -1,3 +1,5 @@
+import 'package:adb_tool/app/widgets/view_logs_button.dart';
+import 'package:adb_tool/utils/app_output.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -23,11 +25,12 @@ class _UpdateCheckTileState extends State<UpdateCheckTile> {
       if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
         throw StateError('无法打开浏览器');
       }
-    } catch (_) {
+    } catch (error, stack) {
+      reportAppError(error, stackTrace: stack, task: '更新', summary: '无法打开浏览器');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: SelectableText('无法打开浏览器，请复制链接：$uri')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: SelectableText('无法打开浏览器，请复制链接：$uri')));
       }
     }
   }
@@ -41,9 +44,9 @@ class _UpdateCheckTileState extends State<UpdateCheckTile> {
       final release = await (widget.check ?? UpdateService().check)();
       if (!mounted) return;
       if (!release.isNewerThan(AppConfig.appVersion, AppConfig.appBuild)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('已是最新版本')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('已是最新版本')));
         return;
       }
       final downloads = <String, Uri>{};
@@ -64,25 +67,43 @@ class _UpdateCheckTileState extends State<UpdateCheckTile> {
           title: Text(release.name),
           content: SingleChildScrollView(
             child: SelectableText(
-                '版本 ${release.version}+${release.build}\n\n${release.notes}'),
+              '版本 ${release.version}+${release.build}\n\n${release.notes}',
+            ),
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('关闭')),
+              onPressed: () => Navigator.pop(context),
+              child: const Text('关闭'),
+            ),
             TextButton(
-                onPressed: () => _open(release.page), child: const Text('发布页')),
+              onPressed: () => _open(release.page),
+              child: const Text('发布页'),
+            ),
             for (final entry in downloads.entries)
               TextButton(
-                  onPressed: () => _open(entry.value), child: Text(entry.key)),
+                onPressed: () => _open(entry.value),
+                child: Text(entry.key),
+              ),
           ],
         ),
       );
-    } catch (_) {
+    } catch (error, stack) {
+      reportAppError(
+        error,
+        stackTrace: stack,
+        task: '更新',
+        summary: '检查更新失败，请检查网络后重试',
+      );
       if (mounted) {
         setState(() => _failed = true);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('检查更新失败，请检查网络后重试')),
+          SnackBar(
+            content: const Text('检查更新失败，请检查网络后重试'),
+            action: SnackBarAction(
+              label: '查看日志',
+              onPressed: () => showLogPanel(context),
+            ),
+          ),
         );
       }
     } finally {
@@ -92,17 +113,20 @@ class _UpdateCheckTileState extends State<UpdateCheckTile> {
 
   @override
   Widget build(BuildContext context) => ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('检查更新'),
-        subtitle: Text(_failed
-            ? '检查失败，点击重试'
-            : '当前版本 ${AppConfig.appVersion}+${AppConfig.appBuild}'),
-        trailing: _busy
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2))
-            : const Icon(Icons.system_update_alt),
-        onTap: _busy ? null : _check,
-      );
+    contentPadding: EdgeInsets.zero,
+    title: const Text('检查更新'),
+    subtitle: Text(
+      _failed
+          ? '检查失败，点击重试'
+          : '当前版本 ${AppConfig.appVersion}+${AppConfig.appBuild}',
+    ),
+    trailing: _busy
+        ? const SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : const Icon(Icons.system_update_alt),
+    onTap: _busy ? null : _check,
+  );
 }

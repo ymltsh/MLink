@@ -1,0 +1,19 @@
+MLink Android native dependencies
+
+libadb-android 3.1.1 — Copyright Muntashir Al-Islam; Apache-2.0 option.
+Source: https://github.com/MuntashirAkon/libadb-android
+
+Spake2 Android 2.2.1 — LGPL-3.0. Dynamically linked Android native library.
+Corresponding source and rebuild instructions: https://github.com/MuntashirAkon/spake2-java
+Replace the spake2-android dependency in android/app/build.gradle to use a modified build,
+then rebuild the application. The APK may be rebuilt and installed with your own signing key.
+LGPL and GPL texts accompany this notice.
+
+scrcpy server 3.3.4 — Copyright Genymobile and contributors; Apache-2.0.
+Source: https://github.com/Genymobile/scrcpy/tree/v3.3.4
+
+Conscrypt Android 2.5.3 — Apache-2.0 and bundled notices.
+Source: https://github.com/google/conscrypt/tree/2.5.3
+
+Bouncy Castle 1.81 — MIT license.
+Source: https://github.com/bcgit/bc-java/tree/r1rv81

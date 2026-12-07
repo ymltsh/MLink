@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'app/modules/tools/services/local_file_access.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'app/modules/tools/services/tool_process.dart';
 import 'app/modules/tools/services/command_runner.dart';
@@ -9,6 +12,9 @@ import 'app/modules/tools/services/tool_cancellation.dart';
 import 'app/modules/tools/services/mirror_session.dart';
 import 'app/modules/screen_mirroring/models/mirror_config.dart';
 import 'app/modules/device_connection/services/network_scanner.dart';
+import 'app/shell/workspace_shell.dart';
+import 'app/widgets/workspace_components.dart';
+import 'app/modules/screen_mirroring/models/mirror_draft.dart';
 import 'enums/page_category2.dart' as page_category;
 import 'pages/device_connection_page.dart';
 import 'pages/screen_mirroring_page.dart';
@@ -24,6 +30,19 @@ import 'package:adb_tool/app/modules/settings/bloc/theme_cubit.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isAndroid) {
+    LicenseRegistry.addLicense(() async* {
+      final entries = await LocalFileAccess.channel.invokeListMethod<dynamic>(
+        'licenses',
+      );
+      for (final entry in entries ?? const []) {
+        final data = Map<String, dynamic>.from(entry as Map);
+        yield LicenseEntryWithLineBreaks([
+          data['name'] as String,
+        ], data['text'] as String);
+      }
+    });
+  }
 
   final themeCubit = ThemeCubit();
   await themeCubit.loadTheme();
@@ -45,6 +64,7 @@ class AdbToolApp extends StatelessWidget {
       builder: (context, state) {
         return MaterialApp(
           title: '妙联',
+          debugShowCheckedModeBanner: false,
           theme: AppTheme.create(state.seedColor, Brightness.light),
           darkTheme: AppTheme.create(state.seedColor, Brightness.dark),
           themeMode: state.themeMode,
@@ -77,8 +97,13 @@ class _AdbHomePageState extends State<AdbHomePage> {
   late final MirrorSession _mirror;
   String? _mirrorDevice;
   final scanRangeController = TextEditingController();
-  final _outputScrollController = ScrollController();
-  bool _scrollScheduled = false;
+  final scanPortController = TextEditingController(text: '5555');
+  bool _manualScanRange = false;
+  final _mirrorDraft = MirrorDraft();
+  String? _taskMessage;
+  bool _taskError = false;
+  int _runningCommands = 0;
+  int _taskGeneration = 0;
   List<String> get deviceList => _devices.state.devices;
   String? get selectedDevice => _devices.state.serial;
   List<String> get foundAdbDevices => _devices.state.endpoints;
@@ -93,9 +118,6 @@ class _AdbHomePageState extends State<AdbHomePage> {
   final bitrateController = TextEditingController();
   final sizeController = TextEditingController();
   final appKeywordController = TextEditingController();
-  final appPackageController = TextEditingController();
-  final appDisplaySizeController = TextEditingController(text: '1920x1080');
-  final appDisplayDpiController = TextEditingController();
 
   // 设置页面的状态变量
   final defaultBitrateController = TextEditingController(text: '8');
@@ -111,13 +133,11 @@ class _AdbHomePageState extends State<AdbHomePage> {
   bool autoCleanAdbProcess = false; // 添加ADB进程清理开关状态
 
   // 添加输出面板显示状态控制
-  bool _showOutputPanel = true;
   bool autoScanAndConnect = false; // 添加这一行
 
   @override
   void initState() {
     super.initState();
-    appOutputNotifier.addListener(_onLogChanged);
     _commands =
         widget.commands ?? widget.devices?.commands ?? const CommandRunner();
     _devices = widget.devices ?? DeviceConnectionCubit(commands: _commands);
@@ -136,8 +156,17 @@ class _AdbHomePageState extends State<AdbHomePage> {
       await _loadSettings();
       if (mounted && autoCleanAdbProcess) await cleanAdbProcesses();
       if (mounted) await _devices.refresh();
-    } catch (error) {
-      if (mounted) setState(() => output = '无法连接 ADB，请在设置中补全运行环境：$error');
+    } catch (error, stack) {
+      if (mounted) {
+        setState(
+          () => output = reportAppError(
+            error,
+            stackTrace: stack,
+            task: '设备',
+            summary: '无法连接 ADB，请检查运行环境',
+          ),
+        );
+      }
     }
   }
 
@@ -164,7 +193,7 @@ class _AdbHomePageState extends State<AdbHomePage> {
     });
 
     scanRangeController.text = settings[SettingsManager.keyScanRange];
-    portController.text = settings[SettingsManager.keyScanPort];
+    scanPortController.text = settings[SettingsManager.keyScanPort];
     if (autoScanAndConnect && mounted) {
       final found = await scanAdbDevices();
       if (!mounted || found == null) return;
@@ -179,29 +208,16 @@ class _AdbHomePageState extends State<AdbHomePage> {
     if (mounted) setState(() {});
   }
 
-  void _onLogChanged() {
-    if (_scrollScheduled || !mounted) return;
-    _scrollScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scrollScheduled = false;
-      if (mounted && _outputScrollController.hasClients) {
-        _outputScrollController.jumpTo(
-          _outputScrollController.position.maxScrollExtent,
-        );
-      }
-    });
-  }
-
   @override
   void dispose() {
-    appOutputNotifier.removeListener(_onLogChanged);
-    _outputScrollController.dispose();
+    _mirrorDraft.dispose();
     _lifetime.cancel();
     unawaited(_deviceSubscription?.cancel());
     if (widget.devices == null) unawaited(_devices.close());
     _mirror.removeListener(_onMirrorChanged);
     if (widget.mirror == null) _mirror.dispose();
     scanRangeController.dispose();
+    scanPortController.dispose();
     // 释放所有控制器
     ipController.dispose();
     portController.dispose(); // 添加端口控制器释放
@@ -209,9 +225,6 @@ class _AdbHomePageState extends State<AdbHomePage> {
     bitrateController.dispose();
     sizeController.dispose();
     appKeywordController.dispose();
-    appPackageController.dispose();
-    appDisplaySizeController.dispose();
-    appDisplayDpiController.dispose();
     defaultBitrateController.dispose();
     defaultResolutionController.dispose();
     defaultDpiController.dispose();
@@ -219,41 +232,110 @@ class _AdbHomePageState extends State<AdbHomePage> {
   }
 
   // 核心功能方法
-  Future<void> runCommand(List<String> cmd) async {
+  void _setTask(String message, {bool error = false}) {
     if (!mounted) return;
-    if (cmd.isEmpty) return;
+    setState(() {
+      _taskMessage = message;
+      _taskError = error;
+    });
+  }
+
+  Future<void> runCommand(
+    List<String> cmd, {
+    bool rethrowErrors = false,
+  }) async {
+    if (!mounted || cmd.isEmpty) return;
     final session = _devices.session;
+    final generation = ++_taskGeneration;
     final label = cmd.length > 1 && cmd[1] == 'pair'
         ? '无线配对'
-        : (cmd.first == 'scrcpy' ? '投屏' : '命令');
+        : (cmd.first == 'scrcpy' ? '投屏' : '设备操作');
     appendAppOutput('开始执行', task: label);
-    setState(() => _showOutputPanel = true);
+    setState(() {
+      _runningCommands++;
+      _taskMessage = '$label正在执行…';
+      _taskError = false;
+    });
     try {
       final bound = session.bind(cmd);
       if (cmd.first == 'scrcpy') {
-        _mirrorDevice = selectedDevice;
+        if (_mirror.isActive) throw StateError('已有投屏会话，请先停止');
+        _mirrorDevice = session.serial;
         await _mirror.start(bound);
+        if (generation == _taskGeneration) {
+          _setTask(
+            '已为 ${session.serial} 启动${Platform.isAndroid ? '投屏' : '独立投屏窗口'}',
+          );
+        }
       } else {
         final result = await _commands.run(bound, cancellation: _lifetime);
         if (!mounted) return;
-        final out = result.stdout.toString();
-        final err = result.stderr.toString();
-        appendAppOutput(
-          out.isEmpty && err.isEmpty
-              ? '执行成功'
-              : '$out${err.isEmpty ? '' : '\n$err'}',
-          task: label,
-        );
+        final out = result.stdout.toString().trim();
+        final err = result.stderr.toString().trim();
+        final message = [out, err].where((part) => part.isNotEmpty).join('\n');
+        appendAppOutput(message.isEmpty ? '执行成功' : message, task: label);
+        if (cmd.length > 1 &&
+            [
+              'connect',
+              'disconnect',
+              'pair',
+              'usb',
+              'tcpip',
+            ].contains(cmd[1])) {
+          await _devices.refresh();
+          if (!mounted) return;
+          if (cmd[1] == 'connect' &&
+              selectedDevice == null &&
+              deviceList.length == 1) {
+            await _devices.select(deviceList.single);
+          }
+        }
+        if (generation == _taskGeneration) {
+          _setTask(
+            message.isEmpty
+                ? '$label已完成'
+                : '$label：${message.split('\n').first}',
+          );
+        }
       }
     } on ToolCancelled {
-      // 页面关闭后不再显示结果。
-    } catch (error) {
+      if (generation == _taskGeneration) _setTask('$label已取消');
+      if (rethrowErrors) rethrow;
+    } catch (error, stack) {
+      if (!mounted) return;
+      final message = reportAppError(
+        error,
+        stackTrace: stack,
+        task: label,
+        summary: label == '无线配对' ? '配对失败，请核对地址、端口和配对码' : '$label失败，请查看日志',
+        redact: label == '无线配对' ? [cmd.last] : const [],
+      );
+      if (generation == _taskGeneration) _setTask(message, error: true);
+      if (rethrowErrors) rethrow;
+    } finally {
+      if (mounted) setState(() => _runningCommands--);
+    }
+  }
+
+  Future<void> _stopMirror() async {
+    try {
+      await _mirror.stop();
       if (mounted) {
-        appendAppOutput(
-          label == '无线配对' ? '配对失败，请检查地址、端口和配对码' : '执行失败：$error',
-          task: label,
+        _setTask(
+          _mirror.isActive ? '投屏仍在运行，请关闭投屏窗口后重试' : '投屏已停止',
+          error: _mirror.isActive,
         );
       }
+    } catch (error, stack) {
+      _setTask(
+        reportAppError(
+          error,
+          stackTrace: stack,
+          task: '投屏',
+          summary: '停止投屏失败，请查看日志',
+        ),
+        error: true,
+      );
     }
   }
 
@@ -275,100 +357,168 @@ class _AdbHomePageState extends State<AdbHomePage> {
     if (!mounted) return null;
     if (_devices.state.scanning) {
       _devices.cancelScan();
+      _setTask('已请求停止扫描');
       return null;
     }
+    _setTask(_manualScanRange ? '正在扫描指定范围…' : '正在读取网卡并扫描局域网…');
     try {
       final range = scanRangeController.text.trim();
-      Ipv4Range.parse(range);
-      final port = int.tryParse(portController.text.trim());
+      if (_manualScanRange) Ipv4Range.parse(range);
+      final port = int.tryParse(scanPortController.text.trim());
       if (port == null || port < 1 || port > 65535) {
         throw const FormatException('端口范围为 1–65535');
       }
-      final pending = _devices.scan(range, port);
+      final pending = _manualScanRange
+          ? _devices.scan(range, port)
+          : _devices.scanLocalNetwork(port);
       try {
         await SettingsManager.saveSettings(
           scanRange: range,
           scanPort: port.toString(),
         );
-      } catch (error) {
-        if (mounted) appendAppOutput('保存扫描设置失败：$error', task: '扫描');
+      } catch (error, stack) {
+        if (mounted) {
+          reportAppError(
+            error,
+            stackTrace: stack,
+            task: '扫描',
+            summary: '保存扫描设置失败',
+          );
+        }
       }
       return await pending;
-    } catch (error) {
-      if (mounted) appendAppOutput('扫描失败：$error', task: '扫描');
+    } catch (error, stack) {
+      if (mounted) {
+        _setTask(
+          reportAppError(
+            error,
+            stackTrace: stack,
+            task: '扫描',
+            summary: '扫描失败，请查看日志',
+          ),
+          error: true,
+        );
+      }
       return null;
     }
   }
 
-  Widget buildButton(String label, VoidCallback onPressed) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: ElevatedButton(onPressed: onPressed, child: Text(label)),
-    );
+  MirrorConfig _defaultMirrorConfig() => MirrorConfig(
+    bitrate: defaultBitrateController.text,
+    maxSize: defaultResolutionController.text,
+    dpi: defaultDpiController.text,
+    turnScreenOff: turnScreenOff,
+    disableAudio: disableAudio,
+    h265: enableH265,
+    physicalKeyboard: enablePhysicalKeyboard,
+    record: enableRecording,
+  );
+
+  Future<void> _startOverviewMirroring() async {
+    if (_mirror.isActive || selectedDevice == null) return;
+    try {
+      _mirrorDraft.setSource(MirrorSource.screen);
+      final command = _mirrorDraft
+          .resolve(_defaultMirrorConfig())
+          .command(
+            bitrateOverride: bitrateController.text,
+            sizeOverride: sizeController.text,
+          );
+      await runCommand(command);
+    } on FormatException catch (error, stack) {
+      _setTask(
+        reportAppError(
+          error,
+          stackTrace: stack,
+          task: '投屏',
+          summary: error.message.toString(),
+        ),
+        error: true,
+      );
+    }
   }
 
-  // 界面构建
   @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('妙联'),
-        actions: [
-          if (_mirror.isActive)
-            TextButton.icon(
-              style: TextButton.styleFrom(
-                foregroundColor: colorScheme.onPrimary,
-              ),
-              onPressed: _mirror.isStopping
-                  ? null
-                  : () async {
-                      await _mirror.stop();
-                    },
-              icon: const Icon(Icons.stop),
-              label: Text('停止投屏（$_mirrorDevice）'),
-            ),
-        ],
-        backgroundColor: colorScheme.primary,
-        foregroundColor: colorScheme.onPrimary,
-      ),
-      body: Row(
-        children: [
-          // 左侧导航栏
-          NavigationRail(
-            extended: true,
-            minExtendedWidth: 180,
-            selectedIndex: _selectedCategory.index,
-            selectedIconTheme: IconThemeData(color: colorScheme.primary),
-            selectedLabelTextStyle: TextStyle(color: colorScheme.primary),
-            onDestinationSelected: (index) {
-              setState(
-                () => _selectedCategory =
-                    page_category.PageCategory.values[index],
-              );
-            },
-            destinations: page_category.PageCategory.values.map((category) {
-              return NavigationRailDestination(
-                icon: Icon(category.icon),
-                label: Text(category.label),
-              );
-            }).toList(),
-          ),
-
-          // 中间内容区
-          Expanded(flex: 2, child: _buildContent()),
-
-          // 右侧输出区
-          Expanded(flex: _showOutputPanel ? 1 : 0, child: _buildOutputPanel()),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => WorkspaceShell(
+    selected: _selectedCategory,
+    onNavigate: (page) => setState(() {
+      _selectedCategory = page;
+      _taskError = false;
+      _taskMessage = null;
+    }),
+    devices: _devices.state,
+    onSelectDevice: (serial) => unawaited(_devices.select(serial)),
+    onRefresh: () => unawaited(_devices.refresh()),
+    mirrorActive: _mirror.isActive,
+    mirrorStopping: _mirror.isStopping,
+    mirrorDevice: _mirrorDevice,
+    onStopMirror: () => unawaited(_stopMirror()),
+    taskMessage: _devices.state.error ?? _taskMessage,
+    taskError: _devices.state.error != null || _taskError,
+    taskBusy:
+        _runningCommands > 0 ||
+        _devices.state.scanning ||
+        _devices.state.querying,
+    child: _buildContent(),
+  );
 
   Widget _buildContent() {
+    final pageDevice = selectedDevice;
+    final needsDevice =
+        _selectedCategory != page_category.PageCategory.deviceConnection &&
+        _selectedCategory != page_category.PageCategory.settings;
+    if (needsDevice &&
+        selectedDevice == null &&
+        !(_selectedCategory == page_category.PageCategory.screenMirroring &&
+            _mirror.isActive)) {
+      final waiting = _devices.state.discovered.where(
+        (entry) => entry.statusLabel == '待授权',
+      );
+      return WorkspaceEmptyState(
+        title: waiting.isEmpty ? '先选择一台设备' : '等待手机授权',
+        message: waiting.isEmpty
+            ? '${Platform.isAndroid ? '连接目标设备的无线调试端口' : '连接手机并开启 USB 调试'}，在顶部选择设备后，即可使用${_selectedCategory.label}。'
+            : waiting.first.guidance,
+        action: FilledButton.icon(
+          onPressed: () => setState(
+            () =>
+                _selectedCategory = page_category.PageCategory.deviceConnection,
+          ),
+          icon: const Icon(Icons.add_link),
+          label: const Text('前往连接设备'),
+        ),
+      );
+    }
     switch (_selectedCategory) {
       case page_category.PageCategory.deviceConnection:
         return DeviceConnectionPage(
+          networks: _devices.state.networks,
+          selectedNetworkId: _devices.state.selectedNetworkId,
+          loadingNetworks: _devices.state.loadingNetworks,
+          networkError: _devices.state.networkError,
+          onRefreshNetworks: () => unawaited(_devices.refreshNetworks()),
+          onNetworkSelected: _devices.selectNetwork,
+          manualScanRange: _manualScanRange,
+          onManualScanRangeChanged: (value) =>
+              setState(() => _manualScanRange = value),
+          scanPortController: scanPortController,
+          discovered: _devices.state.discovered,
+          reconnecting: _devices.state.reconnecting,
+          onReconnect: (serial) => unawaited(_devices.reconnect(serial)),
+          refreshing: _devices.state.refreshing,
+          loadingInfo: _devices.state.loadingInfo,
+          isBusy: _runningCommands > 0,
+          onStartMirroring: () => unawaited(_startOverviewMirroring()),
+          onOpenMirroring: () => setState(
+            () =>
+                _selectedCategory = page_category.PageCategory.screenMirroring,
+          ),
+          onStopMirroring: () => unawaited(_stopMirror()),
+          isMirrorActive: _mirror.isActive,
+          isMirrorStopping: _mirror.isStopping,
+          mirrorDevice: _mirrorDevice,
+          operationMessage: _devices.state.error ?? _taskMessage,
+          operationError: _devices.state.error != null || _taskError,
           scanRangeController: scanRangeController,
           isScanning: _devices.state.scanning,
           deviceList: deviceList,
@@ -398,35 +548,47 @@ class _AdbHomePageState extends State<AdbHomePage> {
 
       case page_category.PageCategory.screenMirroring:
         return ScreenMirroringPage(
-          config: () => MirrorConfig(
-            bitrate: defaultBitrateController.text,
-            maxSize: defaultResolutionController.text,
-            dpi: defaultDpiController.text,
-            turnScreenOff: turnScreenOff,
-            disableAudio: disableAudio,
-            h265: enableH265,
-            physicalKeyboard: enablePhysicalKeyboard,
-            record: enableRecording,
-          ),
+          draft: _mirrorDraft,
+          selectedDevice: selectedDevice,
+          mirrorDevice: _mirrorDevice,
+          canStart: selectedDevice != null,
+          isStopping: _mirror.isStopping,
+          config: _defaultMirrorConfig,
+          deviceLabel: deviceInfo['model'],
           isMirrorActive: _mirror.isActive,
           onStop: () {
-            unawaited(_mirror.stop());
+            unawaited(_stopMirror());
           },
           bitrateController: bitrateController,
           sizeController: sizeController,
-          appPackageController: appPackageController,
-          appDisplaySizeController: appDisplaySizeController,
-          appDisplayDpiController: appDisplayDpiController,
-          searchController: appKeywordController,
           onRunCommand: runCommand,
-          onQueryPackages: () => queryPackages(),
-          packageQueryResult: packageQueryResult,
         );
 
       case page_category.PageCategory.appManagement:
         return AppManagementPage(
+          querying: _devices.state.querying,
+          packagesLoaded: _devices.state.packagesLoaded,
           key: ValueKey(selectedDevice),
           session: _devices.session,
+          mirrorActive: _mirror.isActive,
+          onMirrorApp: (package, size, dpi) async {
+            if (!mounted ||
+                selectedDevice == null ||
+                selectedDevice != pageDevice ||
+                _mirror.isActive) {
+              throw StateError('请先停止当前投屏并确认设备连接');
+            }
+            final command = _mirrorDraft
+                .resolve(_defaultMirrorConfig())
+                .command(
+                  package: package,
+                  displaySize: size,
+                  dpiOverride: dpi,
+                  bitrateOverride: bitrateController.text,
+                  sizeOverride: sizeController.text,
+                );
+            await runCommand(command, rethrowErrors: true);
+          },
           apkController: apkController,
           appKeywordController: appKeywordController,
           onRunCommand: runCommand,
@@ -435,7 +597,11 @@ class _AdbHomePageState extends State<AdbHomePage> {
         );
 
       case page_category.PageCategory.deviceOperations:
-        return DeviceOperationsPage(onRunCommand: runCommand);
+        return DeviceOperationsPage(
+          key: ValueKey(selectedDevice),
+          session: _devices.session,
+          onRunCommand: runCommand,
+        );
 
       case page_category.PageCategory.superScreenshot:
         return ScreenshotPage(
@@ -451,6 +617,7 @@ class _AdbHomePageState extends State<AdbHomePage> {
 
       case page_category.PageCategory.settings:
         return SettingsPage(
+          canControlDevice: selectedDevice != null,
           defaultBitrateController: defaultBitrateController,
           defaultResolutionController: defaultResolutionController,
           defaultDpiController: defaultDpiController,
@@ -464,11 +631,20 @@ class _AdbHomePageState extends State<AdbHomePage> {
                 debugPrint('命令执行成功: ${command.join(" ")}');
                 return true;
               } else {
-                debugPrint('命令执行失败: ${process.stderr}');
+                reportAppError(
+                  StateError('${process.stdout}\n${process.stderr}'),
+                  task: '设置',
+                  summary: '设备设置命令执行失败',
+                );
                 return false;
               }
-            } catch (e) {
-              debugPrint('命令执行错误: $e');
+            } catch (e, stack) {
+              reportAppError(
+                e,
+                stackTrace: stack,
+                task: '设置',
+                summary: '设备设置命令执行失败',
+              );
               return false;
             }
           },
@@ -528,97 +704,5 @@ class _AdbHomePageState extends State<AdbHomePage> {
           onManualCleanAdbProcess: cleanAdbProcesses,
         );
     }
-  }
-
-  Widget _buildOutputPanel() {
-    final colorScheme = Theme.of(context).colorScheme;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 300),
-      width: _showOutputPanel ? null : 48,
-      height: double.infinity,
-      decoration: BoxDecoration(
-        border: Border(
-          left: BorderSide(color: colorScheme.primary.withValues(alpha: 0.3)),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 头部标题栏
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(8),
-            color: colorScheme.primary.withValues(alpha: 0.1),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                if (_showOutputPanel)
-                  const Text(
-                    '输出结果：',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_showOutputPanel)
-                      IconButton(
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
-                        icon: Icon(
-                          Icons.clear,
-                          color: colorScheme.primary,
-                          size: 18,
-                        ),
-                        onPressed: _clearOutput,
-                        tooltip: '清除输出',
-                      ),
-                    IconButton(
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      icon: Icon(
-                        _showOutputPanel
-                            ? Icons.keyboard_arrow_right
-                            : Icons.keyboard_arrow_left,
-                        color: colorScheme.primary,
-                      ),
-                      onPressed: () {
-                        setState(() => _showOutputPanel = !_showOutputPanel);
-                      },
-                      tooltip: _showOutputPanel ? '收起' : '展开',
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          // 输出内容区
-          if (_showOutputPanel)
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                color: colorScheme.primary.withValues(alpha: 0.05),
-                child: SingleChildScrollView(
-                  controller: _outputScrollController,
-                  child: ValueListenableBuilder<String>(
-                    valueListenable: appOutputNotifier,
-                    builder: (_, val, __) => SelectableText(
-                      val,
-                      style: TextStyle(
-                        color: colorScheme.onSurface,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  // 清除输出内容
-  void _clearOutput() {
-    clearAppOutput();
   }
 }

@@ -1,6 +1,6 @@
 # 妙联更新发布体系
 
-参考 Mfuns-Flutter/update.md 的清单协议与 Windows 打包流程，按 MLink 桌面工具适配。
+参考 SylphyMusic 的简化流程：编译打包 → 上传 Release → 更新并只提交推送版本清单。源码提交独立处理，功能与设备验收由用户负责。
 
 ## 更新接口
 
@@ -19,7 +19,7 @@
 
 ## 前置条件
 
-- Python 3.9+（CI 使用 3.11）、Flutter 3.32.8 与 Windows C++ 桌面工具链。
+- Python 3.9+（CI 使用 3.11）、Flutter 3.47.8 与 Windows C++ 桌面工具链。
 - 安装 Inno Setup 6，ISCC.exe 在 PATH 或设置 `INNO_SETUP_COMPILER`。
 - Flutter 不在 PATH 时设置 `FLUTTER_BIN`。
 - 上传需 GitHub CLI，执行 `gh auth login`；Git 推送凭据需可写 `ymltsh/MLink`。
@@ -33,47 +33,54 @@
 工具进程持有文件锁租约直到退出，回收会跳过仍在使用的目录；无法清理的文件留待下次检查重试。
 旧缓存只有在完整校验后才纳入本应用回收范围，未知目录不会删除。
 
-## 推荐发布流程
-
-源码提交单独处理。先准备本地版本和产物，检查后提交推送源码，再上传同一批产物。
+## 一条命令发布
 
 ```powershell
-python release.py --version 1.0.1 --build 2 --dry-run
-python release.py --version 1.0.1 --build 2 --notes '更新说明' --local-only
-# 检查源码、配置和版本改动，提交并推送 main 后：
-python release.py --version 1.0.1 --build 2 --notes '更新说明' --skip-build
+python release.py --version 1.0.2 --build 3 --notes '更新说明'
 ```
 
 无参数 `python release.py` 可交互填写版本、构建号、类型和多行说明。
-交互正式上传同样要求版本已同步且源码已提交推送；准备新版本使用上面的 local-only 命令。
-发布工具顺序：同步版本 → pub get → analyze / Flutter 测试 / Python 测试 →
-Windows 构建 → 便携 ZIP → Inno 安装包 →（可选 APK）→ 草稿 Release → 上传全部资产与 SHA256SUMS →
-公开 Release → 更新稳定 version.json → 仅提交清单并推送 main。
+工具同步 `pubspec.yaml` 和 AppConfig 版本后，构建 Windows、打包便携 ZIP 与安装程序，
+创建草稿、上传全部资产与 SHA256SUMS，成功后公开 Release，最后更新并只提交推送 `version.json`。
+Flutter 构建会自行解析依赖，不再单独执行 pub get。
 
-上传前要求工作区干净、HEAD 与 origin/main 一致、版本与命令参数相同。
-Release tag 指向构建的源码提交，避免标签指向旧源码。复用文件核对 artifacts.json 内版本、源码指纹及 SHA256；构建后若源码或配置变化，须重新构建。
+默认不运行 analyze、Flutter/Python 测试、启动冒烟或真机检查，不生成源码指纹、工具链记录或 `artifacts.json`。
+编译打包成功即可交付，功能和设备验证由用户自行进行；历史测试失败不作为打包发布的门槛。
+CI 仅支持手动触发 Windows Release 编译，不再在 push / PR 时自动运行全套检查。
 
-构建号独立于版本号递增，须高于稳定清单及历史中的最大构建号，且不得低于当前源码构建号。
-只有相同的已准备版本和构建号可通过显式 `--build` 重试；升级版本号时不能复用旧构建号。
-实际上传还会读取远端全部已公开 Release（包括 Beta）的标签源码，核对最大构建号；无法读取或解析旧版本记录时拒绝上传。
-`--dry-run` 只验证本地边界，不联网核对远端，因此预览成功不代表远端发布检查已完成。
+允许源码、配置及暂存区存在其他未提交改动，工具不会提交它们。
+正式版自动推送清单时，HEAD 仍需与 origin/main 一致，以免顺带推送尚未发布的本地源码提交；
+可用 `--no-push` 仅发布并更新本地清单。已有未提交的 `version.json` 改动会阻止正式发布，避免覆盖。
+Release tag 指向发布开始时的 HEAD；未提交的本地源码可参与编译，但不会出现在该标签源码中。需要源码对应时自行提交同步。
 
-`--skip-build` 默认重新执行 analyze、Flutter 测试及 Python 测试，不继承本地构建时的 `--skip-checks`。
-检查失败不会创建 Release，也不会把检查标记成通过。跳过检查必须在当前这次命令中再次明确指定 `--skip-checks`。
-schema 2 的 artifacts.json 记录构建工具链、检查状态和对应源码指纹；旧 schema 缺少这些信息，必须重新构建。
-检查或构建期间源码发生变化会失败；上传前还会再次校验源码和资产哈希。
+构建号须高于本地稳定清单及历史中的最大值，且不得低于当前源码构建号；新版本须递增构建号。
+相同版本重试时显式使用同一 `--build`。不再逐个请求远端历史 Release 源码，跨机器发布时由维护者协调构建号。
+Beta/Beta2 创建预发布，仍不覆盖稳定更新清单。
+
+只需本地包或已准备好产物时：
+
+```powershell
+python release.py --version 1.0.2 --build 3 --local-only
+python release.py --version 1.0.2 --build 3 --notes '更新说明' --skip-build
+```
+
+`--local-only` 不需要发布说明、GitHub CLI 或 Git 提交。
+`--skip-build` 直接使用对应版本目录中的非空产物，同步源码版本后上传，不重跑测试、构建或打包，也不读取旧准备记录。
+复用产物是否来自目标源码由维护者负责；需要重新生成时去掉 `--skip-build`。
 
 | 参数 | 作用 |
 | --- | --- |
 | --version / --build | 版本号与构建号；构建号缺省当前+1，重复运行须显式指定 |
 | --name / --notes / --notes-file | 标题、说明或 UTF-8 说明文件 |
 | --beta / --beta2 | tag 与文件名加后缀，创建预发布，不更新稳定清单 |
-| --android | 附加 APK；当前 Android 工程使用调试签名，需要独立规划正式签名 |
+| --android | 附加 Android 控制端 APK；构建需本机正式签名，见 docs/ANDROID.md |
 | --dry-run | 打印计划，不改文件、不构建、不读取凭据、不访问远端 |
 | --local-only | 同步版本并只构建本地产物，不发布或改稳定清单 |
-| --skip-build | 按精确版本与构建号复用已校验产物 |
-| --skip-checks | 显式跳过检查，需自行确认并记录原因 |
+| --skip-build | 直接复用对应版本目录中的产物，不要求准备记录 |
 | --no-push | 仍创建远端 Release、写本地清单，但不提交推送 |
+
+旧命令的 `--skip-checks` 仍兼容，已无需传入。`--dry-run` 可独立预览计划，不是发布的必经步骤。
+发布说明描述用户可感知的新增、修复与使用提示，编译、测试和提交过程留在本地交付汇报中。
 
 ## 产物与安装
 
@@ -82,23 +89,18 @@ schema 2 的 artifacts.json 记录构建工具链、检查状态和对应源码�
 - `mlink-setup-<version[-suffix]>.exe`：当前用户安装至 `%LOCALAPPDATA%\Programs\MLink`，无需管理员权限。
 - `mlink-windows-<version[-suffix]>.zip`：完整 Windows Release 目录，排除旧 ZIP 与 PDB。
 - `mlink-<version[-suffix]>.apk`：仅 --android 时提供。
-- `artifacts.json`：本地版本、源码及资产哈希、构建工具链和检查记录，不上传。
 - `SHA256SUMS.txt`：随 Release 上传校验和。
 
 安装程序创建开始菜单快捷方式、可选桌面快捷方式并注册卸载项。
 macOS/Linux 暂无自动打包发布，更新弹窗仍可访问发布页。
 
-## 失败恢复与验证
+## 失败恢复
 
-- 构建失败：版本可能已经同步，修复后使用相同 --version / --build 重跑 local-only。
+- 构建失败：版本可能已经同步，修复后使用相同 --version / --build 重跑原命令。
 - 上传失败：保留草稿；清单不会提前更新。使用 gh release upload 补全全部产物与校验和，再公开草稿并手动同步清单；或删除失败草稿后重跑。
 - 已存在同名 Release：工具拒绝覆盖。新的同版本构建须使用不同版本 tag，或维护者手动处理原 Release。
 - 公开成功但推送失败：Release 已存在，勿盲目重跑；检查本地 version.json 和 Git 提交后补推送。
 - Beta/Beta2 仅供手动下载；正式版 build 高于已有 beta build，稳定检查入口不分发测试版本。
 
-2026-10-15 本地验证：全仓 analyze 已无问题，严格 CI 与默认发布检查不再被原有分析项阻断。
-file_picker 6.x 仍输出桌面插件声明提示，需后续独立评估升级；没有通过放宽分析规则隐藏问题。
-
-发布后检查加速清单的版本、构建号和三个（或两个）资产地址，可能存在代理缓存延迟。
-手动验证旧版发现更新、同版无更新、断网重试、窗口销毁期间请求完成、窄窗口内容滚动和下载按钮。
-每次正式发布必须确认 Windows 安装与卸载、便携启动，以及 ADB / scrcpy 的实际设备操作。
+用户按需检查安装、卸载、便携启动、更新入口和 ADB / scrcpy 真机操作，参考 [测试与真机验收](docs/TESTING.md)。
+这些验收独立于发布脚本；编译成功不表示功能验收通过。

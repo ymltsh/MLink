@@ -7,6 +7,8 @@ class PackageQueryWidget extends StatelessWidget {
   final List<String> packageQueryResult;
   final bool showCopyButton;
   final bool useChips;
+  final bool querying;
+  final bool hasQueried;
   final void Function(String)? onPackageSelected;
   final List<Widget> Function(String)? trailingButtons;
 
@@ -17,91 +19,128 @@ class PackageQueryWidget extends StatelessWidget {
     required this.packageQueryResult,
     this.showCopyButton = false,
     this.useChips = false,
+    this.querying = false,
+    this.hasQueried = false,
     this.onPackageSelected,
     this.trailingButtons,
   });
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: packageController,
-                decoration: const InputDecoration(
-                  labelText: '应用包名',
-                  hintText: '例如：com.tencent.mm',
-                  prefixIcon: Icon(Icons.search),
-                ),
-                onSubmitted: (_) => onQueryPackages(),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: packageController,
+              decoration: const InputDecoration(
+                labelText: '按包名查找',
+                hintText: '输入包名或关键字',
+                prefixIcon: Icon(Icons.search),
               ),
+              onSubmitted: querying ? null : (_) => onQueryPackages(),
             ),
-            const SizedBox(width: 8),
-            ElevatedButton(
-              onPressed: onQueryPackages,
-              child: const Text('查询包名'),
-            ),
-          ],
-        ),
-        if (packageQueryResult.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          if (useChips)
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: packageQueryResult.map((pkg) {
-                // 确保包名被正确清理：去除所有空白字符和换行符
-                final pkgName = pkg.trim();
-                return Chip(
-                  label: Text(pkgName, style: const TextStyle(fontSize: 12)),
-                  onDeleted: () => onPackageSelected?.call(pkgName),
-                );
-              }).toList(),
-            )
-          else
-            Card(
-              child: ListView.separated(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: packageQueryResult.length,
-                separatorBuilder: (_, __) => const Divider(height: 1),
-                itemBuilder: (context, index) {
-                  final pkg = packageQueryResult[index];
-                  // 确保包名被正确清理：去除所有空白字符和换行符
-                  final pkgName = pkg.trim();
-                  return ListTile(
-                    dense: true,
-                    title: Text(pkgName, style: const TextStyle(fontSize: 14)),
-                    onTap: () => onPackageSelected?.call(pkgName),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (showCopyButton)
-                          IconButton(
-                            icon: const Icon(Icons.copy, size: 18),
-                            tooltip: '复制包名',
-                            onPressed: () {
-                              Clipboard.setData(ClipboardData(text: pkgName));
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('包名已复制到剪贴板'),
-                                  duration: Duration(seconds: 1),
-                                ),
-                              );
-                            },
-                          ),
-                        if (trailingButtons != null) ...trailingButtons!(pkgName),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton(
+            onPressed: querying ? null : onQueryPackages,
+            child: Text(querying ? '查询中…' : '查询包名'),
+          ),
         ],
+      ),
+      if (querying)
+        const Padding(
+          padding: EdgeInsets.only(top: 12),
+          child: LinearProgressIndicator(),
+        ),
+      if (hasQueried && !querying && packageQueryResult.isEmpty)
+        const Padding(
+          padding: EdgeInsets.only(top: 16),
+          child: Text('未找到匹配的应用包名，请更换关键字。'),
+        ),
+      if (packageQueryResult.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        if (useChips)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: packageQueryResult
+                .map(
+                  (pkg) => ActionChip(
+                    label: Text(pkg.trim()),
+                    onPressed: onPackageSelected == null
+                        ? null
+                        : () => onPackageSelected!(pkg.trim()),
+                  ),
+                )
+                .toList(),
+          )
+        else
+          Column(
+            children: packageQueryResult.map((pkg) {
+              final name = pkg.trim();
+              final actions = <Widget>[
+                if (showCopyButton)
+                  IconButton(
+                    icon: const Icon(Icons.copy_outlined, size: 18),
+                    tooltip: '复制包名',
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: name));
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(
+                          context,
+                        ).showSnackBar(const SnackBar(content: Text('包名已复制')));
+                      }
+                    },
+                  ),
+                ...?trailingButtons?.call(name),
+                if (onPackageSelected != null)
+                  TextButton(
+                    onPressed: () => onPackageSelected!(name),
+                    child: const Text('选择'),
+                  ),
+              ];
+              return Container(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                    ),
+                  ),
+                ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final title = SelectableText(
+                      name,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    );
+                    if (constraints.maxWidth < 600) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          title,
+                          if (actions.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Wrap(spacing: 4, runSpacing: 4, children: actions),
+                          ],
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(child: title),
+                        const SizedBox(width: 12),
+                        ...actions,
+                      ],
+                    );
+                  },
+                ),
+              );
+            }).toList(),
+          ),
       ],
-    );
-  }
+    ],
+  );
 }

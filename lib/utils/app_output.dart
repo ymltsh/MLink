@@ -32,7 +32,9 @@ class AppLogBuffer extends ChangeNotifier implements ValueListenable<String> {
     final available = maxCharacters - task.length - 4;
     if (message.length > available) {
       entry = AppLogEntry(
-          task, '…${message.substring(message.length - available + 1)}');
+        task,
+        '…${message.substring(message.length - available + 1)}',
+      );
     }
     _entries.add(entry);
     _characters += entry.toString().length + 1;
@@ -55,3 +57,27 @@ final appOutputNotifier = AppLogBuffer();
 void appendAppOutput(String line, {String task = '文件'}) =>
     appOutputNotifier.append(line, task: task);
 void clearAppOutput() => appOutputNotifier.clear();
+
+/// UI receives a short summary; diagnostics remain exclusively in the log buffer.
+String reportAppError(
+  Object error, {
+  required String summary,
+  required String task,
+  StackTrace? stackTrace,
+  Iterable<String> redact = const [],
+}) {
+  var detail =
+      '$summary\n${error.runtimeType}: $error\n${stackTrace ?? StackTrace.current}';
+  for (final secret in redact.where((value) => value.isNotEmpty)) {
+    detail = detail.replaceAll(secret, '[已隐藏]');
+  }
+  appendAppOutput(detail, task: task);
+  return summary;
+}
+
+class LogPanelRequests extends ChangeNotifier {
+  void request() => notifyListeners();
+}
+
+final logPanelRequests = LogPanelRequests();
+void requestLogPanel() => logPanelRequests.request();

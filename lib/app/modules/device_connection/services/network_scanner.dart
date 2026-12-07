@@ -1,6 +1,5 @@
-import 'dart:async';
-import 'dart:io';
 import '../../tools/services/tool_cancellation.dart';
+import 'adb_discovery_probe.dart';
 
 class Ipv4Range {
   final int first;
@@ -45,37 +44,8 @@ class NetworkScanner {
   NetworkScanner({
     this.concurrency = 20,
     Future<bool> Function(String, int, ToolCancellation)? probe,
-  }) : _probe = probe ?? _connect {
+  }) : _probe = probe ?? const AdbDiscoveryProbe().probe {
     if (concurrency < 1) throw ArgumentError('并发数必须大于 0');
-  }
-  static Future<bool> _connect(
-    String host,
-    int port,
-    ToolCancellation cancellation,
-  ) async {
-    ConnectionTask<Socket>? pending;
-    Socket? socket;
-    void cancel() {
-      pending?.cancel();
-      socket?.destroy();
-    }
-
-    cancellation.add(cancel);
-    try {
-      cancellation.check();
-      pending = await Socket.startConnect(host, port);
-      if (cancellation.isCancelled) {
-        pending.cancel();
-        return false;
-      }
-      socket = await pending.socket.timeout(const Duration(milliseconds: 300));
-      return !cancellation.isCancelled;
-    } catch (_) {
-      return false;
-    } finally {
-      cancel();
-      cancellation.remove(cancel);
-    }
   }
 
   Future<List<String>> scan(
@@ -83,6 +53,7 @@ class NetworkScanner {
     int port,
     ToolCancellation cancellation, {
     void Function(String)? onFound,
+    Set<String> exclude = const {},
   }) async {
     if (port < 1 || port > 65535) throw const FormatException('端口范围为 1–65535');
     final iterator = range.addresses.iterator;
@@ -90,6 +61,7 @@ class NetworkScanner {
     Future<void> worker() async {
       while (!cancellation.isCancelled && iterator.moveNext()) {
         final host = iterator.current;
+        if (exclude.contains(host)) continue;
         final open = await _probe(host, port, cancellation);
         if (cancellation.isCancelled) return;
         if (open) {

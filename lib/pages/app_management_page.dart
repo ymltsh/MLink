@@ -1,8 +1,17 @@
+import 'package:adb_tool/app/widgets/view_logs_button.dart';
+import 'package:adb_tool/utils/app_output.dart';
+import '../app/modules/app_management/widgets/app_catalog_panel.dart';
 import 'package:flutter/material.dart';
-import 'package:file_picker/file_picker.dart';
+import '../app/modules/app_management/widgets/app_installer_dialog.dart';
+import '../app/modules/app_management/widgets/app_mirror_dialog.dart';
+import '../app/modules/app_management/widgets/app_icon.dart';
+import '../app/modules/app_management/bloc/app_catalog_cubit.dart';
+import '../app/modules/app_management/services/app_catalog_service.dart';
+import '../app/modules/app_management/services/app_state_service.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'dart:async';
 
-import '../widgets/package_query_widget.dart';
+import '../app/widgets/workspace_components.dart';
 import '../models/process_info.dart';
 import '../models/device_memory_info.dart';
 import '../models/memory_snapshot.dart';
@@ -38,6 +47,11 @@ class AppManagementPage extends StatefulWidget {
   final Function(List<String>) onRunCommand;
   final VoidCallback onQueryPackages;
   final List<String> packageQueryResult;
+  final bool querying;
+  final bool packagesLoaded;
+  final MirrorApp? onMirrorApp;
+  final bool mirrorActive;
+  final AppCatalogCubit? catalogController;
 
   const AppManagementPage({
     super.key,
@@ -47,6 +61,11 @@ class AppManagementPage extends StatefulWidget {
     required this.onRunCommand,
     required this.onQueryPackages,
     required this.packageQueryResult,
+    this.querying = false,
+    this.packagesLoaded = false,
+    this.onMirrorApp,
+    this.mirrorActive = false,
+    this.catalogController,
   });
 
   @override
@@ -54,6 +73,12 @@ class AppManagementPage extends StatefulWidget {
 }
 
 class _AppManagementPageState extends State<AppManagementPage> {
+  late final _catalog =
+      widget.catalogController ??
+      AppCatalogCubit(
+        AppStateService(widget.session),
+        AppCatalogService(widget.session),
+      );
   // 内存信息
   DeviceMemoryInfo? _memoryInfo;
   // 内存使用趋势数据
@@ -69,6 +94,7 @@ class _AppManagementPageState extends State<AppManagementPage> {
   String? _monitorError;
   bool _refreshing = false;
   bool _monitorReady = false;
+  int _workspaceTab = 0;
   // 是否折叠进程列表
   bool _isProcessListCollapsed = true;
   // 进程分类筛选
@@ -81,14 +107,11 @@ class _AppManagementPageState extends State<AppManagementPage> {
     super.initState();
     // 初始化数据源
     _initDataSource();
-    // 初始刷新数据
-    _refreshData();
-    // 启动自动刷新定时器
-    _startAutoRefresh();
   }
 
   @override
   void dispose() {
+    if (widget.catalogController == null) unawaited(_catalog.close());
     // 取消定时器
     _commandController.dispose();
     _cancellation.cancel();
@@ -167,11 +190,16 @@ class _AppManagementPageState extends State<AppManagementPage> {
           }
         }
       });
-    } catch (e) {
+    } catch (e, stack) {
       if (!mounted) return;
       setState(() {
         _monitorReady = false;
-        _monitorError = '读取设备状态失败，请检查连接后刷新：$e';
+        _monitorError = reportAppError(
+          e,
+          stackTrace: stack,
+          task: '进程',
+          summary: '读取设备状态失败，请检查连接后刷新',
+        );
         _processList = [];
         _memoryInfo = null;
         _memoryTrendSnapshots.clear();
@@ -253,154 +281,65 @@ class _AppManagementPageState extends State<AppManagementPage> {
     return ProcessCategory.other;
   }
 
+  void _selectTab(int tab) {
+    if (_workspaceTab == tab) return;
+    _refreshTimer?.cancel();
+    setState(() => _workspaceTab = tab);
+    if (tab == 1) {
+      _refreshData();
+      _startAutoRefresh();
+    }
+  }
+
   @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        // 设备状态与内存监控
-        _buildDeviceStatusMonitor(context),
-        const Divider(),
-        // 进程管理
-        _buildProcessManagement(),
-        const Divider(),
-        // 原有功能区
-        _buildApkInstaller(),
-        const Divider(),
-        _buildPackageQuery(),
-        const Divider(),
-        _buildCommandLine(),
-      ],
-    );
-  }
-
-  Widget _buildApkInstaller() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('APK 安装', style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: widget.apkController,
-                decoration: const InputDecoration(
-                  labelText: 'APK文件路径',
-                  hintText: '请选择要安装的APK文件',
-                ),
-                readOnly: true,
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+        child: WorkspaceTabs(
+          labels: const ['应用列表', '进程与内存', '高级命令'],
+          selected: _workspaceTab,
+          onSelected: _selectTab,
+        ),
+      ),
+      Expanded(
+        child: _workspaceTab == 0
+            ? AppCatalogPanel(
+                key: ValueKey(widget.session.serial),
+                session: widget.session,
+                onInstall: _showInstaller,
+                controller: _catalog,
+                onMirrorApp: widget.onMirrorApp,
+                mirrorActive: widget.mirrorActive,
+              )
+            : ListView(
+                padding: const EdgeInsets.all(24),
+                children: [
+                  if (_workspaceTab == 1) ...[
+                    _buildDeviceStatusMonitor(context),
+                    const SizedBox(height: 20),
+                    _buildProcessManagement(),
+                  ],
+                  if (_workspaceTab == 2)
+                    WorkspaceSection(title: '高级命令', child: _buildCommandLine()),
+                ],
               ),
-            ),
-            const SizedBox(width: 8),
-            ElevatedButton.icon(
-              onPressed: () async {
-                final result = await FilePicker.platform.pickFiles(
-                  type: FileType.custom,
-                  allowedExtensions: ['apk'],
-                );
-                if (mounted &&
-                    result != null &&
-                    result.files.single.path != null) {
-                  widget.apkController.text = result.files.single.path!;
-                }
-              },
-              icon: const Icon(Icons.file_upload),
-              label: const Text('选择文件'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            ElevatedButton(
-              onPressed: () => widget.onRunCommand([
-                'adb',
-                'install',
-                widget.apkController.text,
-              ]),
-              child: const Text('普通安装'),
-            ),
-            ElevatedButton(
-              onPressed: () => widget.onRunCommand([
-                'adb',
-                'install',
-                '--bypass-low-target-sdk-block',
-                widget.apkController.text,
-              ]),
-              child: const Text('低SDK安装'),
-            ),
-          ],
-        ),
-      ],
+      ),
+    ],
+  );
+
+  Future<void> _showInstaller() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AppInstallerDialog(session: widget.session),
     );
   }
 
-  Widget _buildPackageQuery() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('包名查询|管理', style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        PackageQueryWidget(
-          packageController: widget.appKeywordController,
-          onQueryPackages: widget.onQueryPackages,
-          packageQueryResult: widget.packageQueryResult,
-          showCopyButton: true,
-          // 添加应用管理功能按钮
-          trailingButtons: (String package) => [
-            IconButton(
-              icon: const Icon(Icons.open_in_browser),
-              onPressed: () => widget.onRunCommand([
-                'adb',
-                'shell',
-                'monkey',
-                '-p',
-                package,
-                '-c',
-                'android.intent.category.LAUNCHER',
-                '1',
-              ]),
-              tooltip: '打开应用',
-            ),
-            IconButton(
-              icon: const Icon(Icons.stop_circle),
-              onPressed: () => widget.onRunCommand([
-                'adb',
-                'shell',
-                'am',
-                'force-stop',
-                package,
-              ]),
-              tooltip: '结束应用进程',
-            ),
-            IconButton(
-              icon: const Icon(Icons.delete_outline),
-              onPressed: () =>
-                  widget.onRunCommand(['adb', 'uninstall', package]),
-              tooltip: '卸载应用',
-            ),
-            IconButton(
-              icon: const Icon(Icons.delete_forever),
-              onPressed: () =>
-                  widget.onRunCommand(['adb', 'uninstall', '-k', package]),
-              tooltip: '卸载应用(保留数据)',
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  // 添加命令行部分的实现
   Widget _buildCommandLine() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('ADB 命令行', style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
         Row(
           children: [
             Expanded(
@@ -440,15 +379,16 @@ class _AppManagementPageState extends State<AppManagementPage> {
   Widget _buildDeviceStatusMonitor(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return Card(
-      elevation: 2,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 16,
+              runSpacing: 8,
               children: [
                 Text(
                   '设备状态',
@@ -461,7 +401,7 @@ class _AppManagementPageState extends State<AppManagementPage> {
                 Row(
                   children: [
                     Text(
-                      _monitorError == null ? 'ADB数据源' : '设备读取失败',
+                      _monitorError == null ? '' : '设备读取失败',
                       style: TextStyle(
                         fontSize: 12,
                         color: colorScheme.onSurfaceVariant,
@@ -478,13 +418,8 @@ class _AppManagementPageState extends State<AppManagementPage> {
                 ),
               ],
             ),
-            Text(
-              _monitorError ?? '内存与进程资源使用情况',
-              style: TextStyle(
-                fontSize: 12,
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
+            if (_monitorError != null)
+              WorkspaceNotice(_monitorError!, error: true),
             const SizedBox(height: 16),
             _buildMemoryTrend(context),
           ],
@@ -555,8 +490,11 @@ class _AppManagementPageState extends State<AppManagementPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // 内存基本信息
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 16,
+              runSpacing: 8,
               children: [
                 Text(
                   '总内存: ${_memoryInfo!.totalMemoryGB.toStringAsFixed(2)} GB',
@@ -585,8 +523,11 @@ class _AppManagementPageState extends State<AppManagementPage> {
             const SizedBox(height: 12),
 
             // 内存使用率
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 16,
+              runSpacing: 8,
               children: [
                 Row(
                   children: [
@@ -633,7 +574,7 @@ class _AppManagementPageState extends State<AppManagementPage> {
           Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(20),
-              color: Colors.grey[300],
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
             ),
           ),
 
@@ -727,136 +668,56 @@ class _AppManagementPageState extends State<AppManagementPage> {
   }
 
   // 进程管理
-  Widget _buildProcessManagement() {
-    return Card(
-      elevation: 2,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildProcessManagement() => WorkspaceSection(
+    title: '运行中进程',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  '运行中进程',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                ),
-                Row(
-                  children: [
-                    const SizedBox(width: 8),
-                    // 按PID排序按钮
-                    ElevatedButton(
-                      onPressed: () {
-                        setState(() {
-                          if (_sortType == SortType.pidAsc) {
-                            _sortType = SortType.pidDesc;
-                          } else if (_sortType == SortType.pidDesc) {
-                            _sortType = SortType.none;
-                          } else {
-                            _sortType = SortType.pidAsc;
-                          }
-                          _applySort(_processList);
-                        });
-                      },
-                      child: Text(
-                        _getSortButtonText(
-                          SortType.pidAsc,
-                          SortType.pidDesc,
-                          '按PID排序',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    // 按CPU排序按钮
-                    ElevatedButton(
-                      onPressed: () {
-                        setState(() {
-                          if (_sortType == SortType.cpuAsc) {
-                            _sortType = SortType.cpuDesc;
-                          } else if (_sortType == SortType.cpuDesc) {
-                            _sortType = SortType.none;
-                          } else {
-                            _sortType = SortType.cpuAsc;
-                          }
-                          _applySort(_processList);
-                        });
-                      },
-                      child: Text(
-                        _getSortButtonText(
-                          SortType.cpuAsc,
-                          SortType.cpuDesc,
-                          '按CPU排序',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    // 按内存排序按钮
-                    ElevatedButton(
-                      onPressed: () {
-                        setState(() {
-                          if (_sortType == SortType.memoryAsc) {
-                            _sortType = SortType.memoryDesc;
-                          } else if (_sortType == SortType.memoryDesc) {
-                            _sortType = SortType.none;
-                          } else {
-                            _sortType = SortType.memoryAsc;
-                          }
-                          _applySort(_processList);
-                        });
-                      },
-                      child: Text(
-                        _getSortButtonText(
-                          SortType.memoryAsc,
-                          SortType.memoryDesc,
-                          '按内存排序',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      icon: const Icon(Icons.refresh),
-                      onPressed: _manualRefresh,
-                      tooltip: '手动刷新',
-                    ),
-                  ],
-                ),
-              ],
+            for (final sort in [
+              (SortType.pidAsc, SortType.pidDesc, 'PID'),
+              (SortType.cpuAsc, SortType.cpuDesc, 'CPU'),
+              (SortType.memoryAsc, SortType.memoryDesc, '内存'),
+            ])
+              OutlinedButton(
+                onPressed: () => setState(() {
+                  _sortType = _sortType == sort.$1
+                      ? sort.$2
+                      : _sortType == sort.$2
+                      ? SortType.none
+                      : sort.$1;
+                  _applySort(_processList);
+                }),
+                child: Text(_getSortButtonText(sort.$1, sort.$2, sort.$3)),
+              ),
+            IconButton(
+              onPressed: _refreshing ? null : _manualRefresh,
+              tooltip: '刷新进程',
+              icon: const Icon(Icons.refresh),
             ),
-            const SizedBox(height: 16),
-            _buildProcessFilterBar(),
-            const SizedBox(height: 16),
-            _buildProcessTable(),
           ],
         ),
-      ),
-    );
-  }
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _buildFilterChip('普通应用', ProcessCategory.userApp),
+            _buildFilterChip('系统进程', ProcessCategory.systemApp),
+            _buildFilterChip('其他', ProcessCategory.other),
+            _buildFilterChip('全部', ProcessCategory.all),
+          ],
+        ),
+        const SizedBox(height: 16),
+        _buildProcessTable(),
+      ],
+    ),
+  );
 
-  // 进程过滤栏
-  Widget _buildProcessFilterBar() {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          const Text("筛选: ", style: TextStyle(fontWeight: FontWeight.bold)),
-          const SizedBox(width: 8),
-          Wrap(
-            spacing: 8.0,
-            children: [
-              _buildFilterChip('普通应用', ProcessCategory.userApp),
-              _buildFilterChip('系统进程', ProcessCategory.systemApp),
-              _buildFilterChip('其他/底层', ProcessCategory.other),
-              _buildFilterChip('全部', ProcessCategory.all),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  // 构建筛选芯片
   Widget _buildFilterChip(String label, ProcessCategory category) {
     final isSelected = _selectedCategory == category;
     return FilterChip(
@@ -869,14 +730,19 @@ class _AppManagementPageState extends State<AppManagementPage> {
           });
         }
       },
-      backgroundColor: Colors.grey[200],
-      selectedColor: Colors.blue[100],
-      checkmarkColor: Colors.blue,
     );
   }
 
   // 进程表
   Widget _buildProcessTable() {
+    return BlocBuilder<AppCatalogCubit, AppCatalogState>(
+      bloc: _catalog,
+      builder: (context, state) =>
+          _buildProcessRows({for (final app in state.apps) app.package: app}),
+    );
+  }
+
+  Widget _buildProcessRows(Map<String, CatalogApp> apps) {
     if (_monitorError != null) return const Text('进程信息不可用，请刷新重试');
     if (_monitorReady && _processList.isEmpty) return const Text('未发现进程');
     if (_processList.isEmpty) {
@@ -902,7 +768,7 @@ class _AppManagementPageState extends State<AppManagementPage> {
               DataColumn(label: Text('UID')),
               DataColumn(label: Text('CPU (%)')),
               DataColumn(label: Text('RSS (KB)')),
-              DataColumn(label: Text('包名')),
+              DataColumn(label: Text('应用 / 进程')),
               DataColumn(label: Text('类型')),
               DataColumn(label: Text('状态')),
               DataColumn(label: Text('操作')),
@@ -914,7 +780,9 @@ class _AppManagementPageState extends State<AppManagementPage> {
                   DataCell(Text(process.uid)),
                   DataCell(Text(process.cpu)),
                   DataCell(Text(process.rss)),
-                  DataCell(Text(process.package)),
+                  DataCell(
+                    ProcessAppIdentity(process: process.package, apps: apps),
+                  ),
                   DataCell(Text(process.type)),
                   DataCell(Text(process.status)),
                   DataCell(
@@ -925,7 +793,7 @@ class _AppManagementPageState extends State<AppManagementPage> {
                               ? null
                               : () {
                                   _showProcessActionDialog(
-                                    'Kill PID',
+                                    '终止进程',
                                     '确定要终止进程 ${process.pid} 吗？',
                                     () {
                                       _runProcessAction([
@@ -937,7 +805,7 @@ class _AppManagementPageState extends State<AppManagementPage> {
                                     },
                                   );
                                 },
-                          child: const Text('Kill'),
+                          child: const Text('终止进程'),
                         ),
                         const SizedBox(width: 8),
                         ElevatedButton(
@@ -958,7 +826,7 @@ class _AppManagementPageState extends State<AppManagementPage> {
                                     },
                                   );
                                 },
-                          child: const Text('Stop'),
+                          child: const Text('停止应用'),
                         ),
                       ],
                     ),
@@ -1001,11 +869,24 @@ class _AppManagementPageState extends State<AppManagementPage> {
       );
       if (result.exitCode != 0) throw StateError(result.stderr.toString());
       await _refreshData();
-    } catch (e) {
+    } catch (e, stack) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('操作失败: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            reportAppError(
+              e,
+              stackTrace: stack,
+              task: '进程',
+              summary: '操作失败，请查看日志',
+            ),
+          ),
+          action: SnackBarAction(
+            label: '查看日志',
+            onPressed: () => showLogPanel(context),
+          ),
+        ),
+      );
     }
   }
 

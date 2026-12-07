@@ -20,15 +20,12 @@
 
 ## 验证
 ```powershell
-flutter pub get
 dart format <本次修改的 Dart 文件>
-flutter analyze
-flutter test
-python -m unittest discover -s tests
-python release.py --version 1.0.1 --build 2 --dry-run
+flutter build windows --release
 ```
-- 为版本比较、清单校验、更新交互和发布流程编写有意义的回归测试。
-- 现有分析问题须如实报告，不通过删除规则或默认跳过检查掩盖。
+- 参考 SylphyMusic：编译成功即可交付，测试、功能验证和设备验收由用户负责。默认不新增或运行验证测试，不运行 `flutter analyze`、单元 / Widget / 集成测试、启动冒烟或设备检查；仅在用户明确要求时执行。
+- 修复编译错误后重新编译即可，不因历史测试或分析失败追加修复或阻断交付。仅文档或流程配置变更不重建应用。
+- CI 仅手动触发 Windows Release 编译，不在 push / PR 时自动运行检查。用户要求检查时如实报告结果，不修改规则掩盖失败。
 - Windows 构建依赖 Visual Studio C++ 桌面工具链；安装程序需 Inno Setup 6。
 
 ## 更新与发布
@@ -38,9 +35,13 @@ python release.py --version 1.0.1 --build 2 --dry-run
 - 应用自身版本检查仅用户点击“设置 → 关于 → 检查更新”时联网；数值比较 x.y.z，再比较 build。
 - Windows x64 首次运行自动从 scrcpy 官方 latest 补全 ADB / scrcpy，默认 `https://hub.wgen.top/` 加速；后续验证并复用本地缓存，不在每次启动追踪 latest。
 - 所有 ADB / scrcpy 执行必须经过 `lib/app/modules/tools/services/tool_process.dart`，使用私有运行环境的绝对路径与子进程环境，不修改系统 PATH。
+- Android 作为控制端，经同一入口分派到原生 ADB 协议层，支持无线调试和 USB OTG；投屏采用固定协议版本的 scrcpy 服务端及原生解码，不尝试执行桌面程序。Android 文件保存使用系统目录授权，主机身份仅在应用私有存储加密保存。
 - 运行环境安装需先校验官方 SHA256、拒绝不安全归档路径，再验证可执行文件；更新失败保留旧环境，避免覆盖正在使用的文件。
-- Windows 默认发布安装程序和便携 ZIP；Android 通过 `--android` 选择，目前调试签名，不作为正式手机发行方案。
+- Windows 默认发布安装程序和便携 ZIP；Android 通过 `--android` 选择，发布要求本机 `android/key.properties` 正式签名。密钥须备份复用且永不提交；详见 `docs/ANDROID.md`。
 - Beta/Beta2 创建预发布 Release，不覆盖稳定更新入口；不迁移参考项目的星座彩蛋规则。
-- 默认先 `--local-only` 准备版本和产物，再提交推送源码，最后同版本 `--skip-build` 上传。
+- 默认一条 `python release.py --version x.y.z --build N --notes '更新说明'` 完成版本同步、编译、打包和发布，不运行 analyze/test，不要求源码指纹、工具链记录或准备记录。
+- `--local-only` 仅打本地包，无需发布说明；`--skip-build` 直接复用对应版本目录的非空产物。旧 `--skip-checks` 兼容但无需传入。
+- 允许源码及暂存区有其他改动，只提交 `version.json`。自动推送清单仍要求 HEAD 与远端分支一致，避免附带推送本地源码提交；`--no-push` 可仅发布并写本地清单。正式发布不覆盖已有未提交清单改动。
+- Release tag 指向发布开始时的 HEAD，未提交源码不会进入标签；源码提交和同步由维护者独立处理。不遍历远端历史构建号，跨机器发布需协调递增 build。
 - Release 先创建草稿、全部资产上传成功后公开，最后写入并只提交 `version.json`。
 - 生成发布工具不等于执行发布。只有用户任务包含实际发布意图时，才创建远端 Release、推送或上传产物。

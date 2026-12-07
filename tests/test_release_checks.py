@@ -1,8 +1,5 @@
 import contextlib
-import base64
-import hashlib
 import io
-import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -13,18 +10,6 @@ import release
 
 
 class ReleaseChecksTests(unittest.TestCase):
-    def test_remote_build_floor_includes_beta_and_is_independent_of_machine(self):
-        sources = ['version: 1.0.0+2\n', 'version: 1.1.0+20\n']
-        contents = [json.dumps({'encoding': 'base64', 'content': base64.b64encode(text.encode()).decode()}) for text in sources]
-        with patch.object(release, 'run', side_effect=['v1.0.0\nv1.1.0-beta', *contents]) as command:
-            self.assertEqual(release.remote_build_floor('gh', 'example/project'), 20)
-            self.assertIn('v1.1.0-beta', command.call_args.args[-1])
-
-    def test_remote_missing_source_fails_instead_of_assuming_zero_build(self):
-        with patch.object(release, 'run', side_effect=['legacy-tag', '{"encoding":"none"}']):
-            with self.assertRaises(ValueError):
-                release.remote_build_floor('gh', 'example/project')
-
     def test_build_must_increase_independently_of_version_and_all_history(self):
         manifest = {'latest': {'version': '1.0.0', 'build': 5},
                     'history': [{'version': '0.9.0', 'build': 7}]}
@@ -33,119 +18,153 @@ class ReleaseChecksTests(unittest.TestCase):
                 release.validate_release_target(version, build, '1.0.0', 6, manifest, True)
         release.validate_release_target('2.0.0', 8, '1.0.0', 6, manifest, True)
 
-    def test_same_build_is_only_for_explicit_same_prepared_version_retry(self):
+    def test_same_build_is_only_for_explicit_same_version_retry(self):
         manifest = {'latest': {'version': '1.0.0', 'build': 1}}
         release.validate_release_target('1.0.1', 2, '1.0.1', 2, manifest, True)
         for version, explicit in [('1.0.2', True), ('1.0.1', False)]:
             with self.assertRaises(ValueError):
                 release.validate_release_target(version, 2, '1.0.1', 2, manifest, explicit)
 
-    def fixture(self, directory):
+    def fixture(self, directory, *, suffix=''):
         root = Path(directory)
         (root / 'lib/core/config').mkdir(parents=True)
-        (root / 'pubspec.yaml').write_text('version: 1.0.1+2\n', encoding='utf-8')
+        (root / 'pubspec.yaml').write_text('version: 1.0.0+1\n', encoding='utf-8')
         (root / 'lib/core/config/app_config.dart').write_text(
-            "static const appVersion = '1.0.1';\nstatic const appBuild = 2;\n", encoding='utf-8')
+            "static const appVersion = '1.0.0';\nstatic const appBuild = 1;\n", encoding='utf-8')
+        (root / 'LICENSE').write_text('license', encoding='utf-8')
         release.write_json(root / 'version.json', {'latest': {'version': '1.0.0', 'build': 1}})
-        release.write_json(root / 'release_config.json', {'repo': 'example/project', 'branch': 'main',
-                                                        'name': 'Test', 'asset_prefix': 'mlink'})
-        out = root / 'build/releases/1.0.1+2'
+        release.write_json(root / 'release_config.json', {
+            'repo': 'example/project', 'branch': 'main', 'name': 'Test',
+            'asset_prefix': 'mlink', 'windows_exe': 'code.exe', 'installer': 'installer.iss'})
+        asset = '1.0.1' + suffix
+        out = root / f'build/releases/{asset}+2'
         out.mkdir(parents=True)
-        files = [out / 'mlink-setup-1.0.1.exe', out / 'mlink-windows-1.0.1.zip']
+        files = [out / f'mlink-setup-{asset}.exe', out / f'mlink-windows-{asset}.zip']
         for file in files:
             file.write_bytes(b'artifact')
-        metadata = dict(schema=2, version='1.0.1', build=2, tag='v1.0.1', source_sha256='source',
-                        checks={'status': 'skipped_explicitly'}, build_toolchain={'flutter': 'test'},
-                        sha256={file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in files})
-        release.write_json(out / 'artifacts.json', metadata)
         return root, out, files
 
-    def invoke_reuse(self, root, *, skip=False, failing=False, publish=False):
+    def invoke(self, root, *, publish=False, build=False, extra=(),
+               fail_upload=False, manifest_dirty=False, remote_head='abc'):
         calls = []
 
         def command(*args, **kwargs):
             calls.append(args)
-            if args[:3] == ('flutter', '--version', '--machine'):
-                return json.dumps({'frameworkVersion': '3.32.8', 'flutterRoot': 'private-path'})
-            if args[:2] == ('flutter', 'analyze') and failing:
-                raise subprocess.CalledProcessError(1, args)
+            if args[0] == 'flutter':
+                self.assertEqual(args, ('flutter', 'build', 'windows', '--release'))
+                bundle = root / 'build/windows/x64/runner/Release'
+                bundle.mkdir(parents=True)
+                for name in ('code.exe', 'flutter_windows.dll'):
+                    (bundle / name).write_bytes(b'binary')
+                return
             if args[:3] == ('git', 'branch', '--show-current'):
                 return 'main'
             if args[:3] == ('git', 'status', '--porcelain'):
-                return ''
+                self.assertEqual(args[3:], ('--', 'version.json'))
+                return ' M version.json' if manifest_dirty else ''
             if args[:2] == ('git', 'ls-remote'):
-                return 'abc refs/heads/main'
+                return f'{remote_head} refs/heads/main'
             if args[:3] == ('git', 'rev-parse', 'HEAD'):
                 return 'abc'
             if args[:3] == ('git', 'remote', 'get-url'):
                 return 'https://github.com/example/project.git'
+            if fail_upload and args[:3] == ('gh', 'release', 'upload'):
+                raise subprocess.CalledProcessError(1, args)
             return '' if kwargs.get('capture') else None
 
-        args = ['--version', '1.0.1', '--build', '2', '--skip-build', '--notes', 'test']
-        if not publish:
+        args = ['--version', '1.0.1', '--build', '2', *extra]
+        if not build:
+            args.append('--skip-build')
+        if publish:
+            args.extend(['--notes', 'test'])
+        else:
             args.append('--local-only')
-        if skip:
-            args.append('--skip-checks')
         with patch.object(release, 'ROOT', root), \
-             patch.object(release, 'source_fingerprint', return_value='source'), \
+             patch.object(release.sys, 'platform', 'win32'), \
              patch.object(release, 'flutter_executable', return_value='flutter'), \
+             patch.object(release, 'compiler', return_value='iscc'), \
              patch.object(release.shutil, 'which', return_value='gh'), \
              patch.object(release, 'run', side_effect=command), \
              patch.object(release.subprocess, 'run') as probe, \
              contextlib.redirect_stdout(io.StringIO()):
             probe.return_value.returncode = 1
-            if failing:
-                with self.assertRaises(subprocess.CalledProcessError):
+            if fail_upload or manifest_dirty or (publish and remote_head != 'abc' and '--no-push' not in extra):
+                with self.assertRaises((ValueError, subprocess.CalledProcessError)):
                     release.main(args)
             else:
                 release.main(args)
         return calls
 
-    def test_reuse_of_unchecked_build_runs_all_checks_and_records_provenance(self):
+    def test_reuse_needs_no_flutter_git_metadata_or_notes_locally(self):
         with tempfile.TemporaryDirectory() as directory:
             root, out, _ = self.fixture(directory)
-            calls = self.invoke_reuse(root)
-            self.assertIn(('flutter', 'analyze'), calls)
-            self.assertIn(('flutter', 'test'), calls)
-            self.assertTrue(any(call[1:] == ('-m', 'unittest', 'discover', '-s', 'tests') for call in calls))
-            metadata = release.read_json(out / 'artifacts.json')
-            self.assertEqual(metadata['checks']['status'], 'passed')
-            self.assertEqual(metadata['checks']['source_sha256'], 'source')
-            self.assertNotIn('private-path', json.dumps(metadata))
+            self.assertEqual(self.invoke(root), [])
+            self.assertFalse((out / 'artifacts.json').exists())
+            self.assertIn('1.0.1+2', (root / 'pubspec.yaml').read_text())
+            self.assertIn("appVersion = '1.0.1'", (root / 'lib/core/config/app_config.dart').read_text())
+            self.assertEqual(release.read_json(root / 'version.json')['latest']['build'], 1)
 
-    def test_reuse_check_failure_cannot_create_release_or_mark_checks_passed(self):
+    def test_one_command_builds_packages_and_only_pushes_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             root, out, _ = self.fixture(directory)
-            before = (out / 'artifacts.json').read_bytes()
-            calls = self.invoke_reuse(root, failing=True, publish=True)
-            self.assertFalse(any(call[:3] == ('gh', 'release', 'create') for call in calls))
-            self.assertEqual((out / 'artifacts.json').read_bytes(), before)
+            calls = self.invoke(root, publish=True, build=True)
+            self.assertEqual([call for call in calls if call[0] == 'flutter'],
+                             [('flutter', 'build', 'windows', '--release')])
+            self.assertFalse((out / 'artifacts.json').exists())
+            self.assertTrue((out / 'SHA256SUMS.txt').is_file())
+            with release.zipfile.ZipFile(out / 'mlink-windows-1.0.1.zip') as archive:
+                self.assertEqual(set(archive.namelist()), {'code.exe', 'flutter_windows.dll', 'LICENSE'})
+            create = next(call for call in calls if call[:3] == ('gh', 'release', 'create'))
+            self.assertIn('--draft', create)
+            upload = next(call for call in calls if call[:3] == ('gh', 'release', 'upload'))
+            edit = next(call for call in calls if call[:3] == ('gh', 'release', 'edit'))
+            self.assertLess(calls.index(create), calls.index(upload))
+            self.assertLess(calls.index(upload), calls.index(edit))
+            self.assertIn(('git', 'commit', '--only', '-m', 'chore: update manifest to v1.0.1', '--', 'version.json'), calls)
+            self.assertIn(('git', 'push', 'origin', 'HEAD:refs/heads/main'), calls)
+            self.assertEqual(release.read_json(root / 'version.json')['latest']['build'], 2)
 
-    def test_reuse_only_skips_checks_when_explicitly_requested(self):
+    def test_upload_failure_keeps_manifest_and_draft(self):
         with tempfile.TemporaryDirectory() as directory:
-            root, out, _ = self.fixture(directory)
-            calls = self.invoke_reuse(root, skip=True)
-            self.assertFalse(any(call[0] == 'flutter' for call in calls))
-            self.assertEqual(release.read_json(out / 'artifacts.json')['checks']['status'], 'skipped_explicitly')
+            root, _, _ = self.fixture(directory)
+            before = (root / 'version.json').read_bytes()
+            calls = self.invoke(root, publish=True, fail_upload=True)
+            self.assertEqual((root / 'version.json').read_bytes(), before)
+            self.assertFalse(any(call[:3] == ('gh', 'release', 'edit') for call in calls))
+            self.assertFalse(any(call[:2] == ('git', 'commit') for call in calls))
 
-    def test_reuse_rejects_legacy_metadata_changed_source_and_tampered_binary(self):
+    def test_beta_does_not_write_or_push_stable_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
-            _, out, files = self.fixture(directory)
-            metadata = release.read_json(out / 'artifacts.json')
-            with patch.object(release, 'source_fingerprint', return_value='source'):
-                with self.assertRaises(ValueError):
-                    release.verify_artifacts({**metadata, 'schema': 1}, {'windows': files[0]}, '1.0.1', 2, 'v1.0.1')
-                with self.assertRaises(ValueError):
-                    release.verify_artifacts({**metadata, 'source_sha256': 'changed'}, {'windows': files[0]}, '1.0.1', 2, 'v1.0.1')
-                files[0].write_bytes(b'tampered')
-                with self.assertRaises(ValueError):
-                    release.verify_artifacts(metadata, {'windows': files[0]}, '1.0.1', 2, 'v1.0.1')
+            root, _, _ = self.fixture(directory, suffix='-beta')
+            before = (root / 'version.json').read_bytes()
+            calls = self.invoke(root, publish=True, extra=['--beta'])
+            self.assertEqual((root / 'version.json').read_bytes(), before)
+            self.assertTrue(any('--prerelease' in call for call in calls))
+            self.assertFalse(any(call[:2] == ('git', 'push') for call in calls))
 
-    def test_source_changes_during_checks_fail(self):
-        with patch.object(release, 'source_fingerprint', side_effect=['before', 'after']), \
-             patch.object(release, 'toolchain', return_value={}), patch.object(release, 'run'):
+    def test_manifest_changes_and_unpushed_commits_block_before_upload(self):
+        for options in ({'manifest_dirty': True}, {'remote_head': 'different'}):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as directory:
+                root, _, _ = self.fixture(directory)
+                calls = self.invoke(root, publish=True, **options)
+                self.assertFalse(any(call[:3] == ('gh', 'release', 'create') for call in calls))
+                self.assertIn('1.0.0+1', (root / 'pubspec.yaml').read_text())
+
+    def test_no_push_allows_local_commits_without_pushing_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _, _ = self.fixture(directory)
+            calls = self.invoke(root, publish=True, extra=['--no-push', '--skip-checks'], remote_head='different')
+            self.assertEqual(release.read_json(root / 'version.json')['latest']['build'], 2)
+            self.assertFalse(any(call[:2] in (('git', 'push'), ('git', 'commit')) for call in calls))
+
+    def test_reuse_rejects_missing_or_empty_artifact(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, _, files = self.fixture(directory)
+            files[0].write_bytes(b'')
             with self.assertRaises(ValueError):
-                release.run_checks('flutter')
+                release.verify_artifacts({'windows': files[0]})
+            with self.assertRaises(ValueError):
+                release.verify_artifacts({'windows': files[0].with_name('missing.exe')})
 
     def test_dry_run_rejects_higher_version_with_same_build_without_commands(self):
         with patch.object(release, 'run', side_effect=AssertionError('unexpected command')):

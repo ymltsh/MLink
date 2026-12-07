@@ -18,6 +18,7 @@ class CommandRunner {
   Future<ProcessResult> run(
     List<String> command, {
     ToolCancellation? cancellation,
+    Duration timeout = const Duration(seconds: 30),
   }) async {
     if (command.isEmpty || !['adb', 'scrcpy'].contains(command.first)) {
       throw ArgumentError('只支持 ADB / scrcpy 命令');
@@ -30,6 +31,7 @@ class CommandRunner {
             command.first,
             arguments,
             cancellation: cancellation,
+            timeout: timeout,
             stdoutEncoding: encoding,
             stderrEncoding: encoding,
           )
@@ -45,7 +47,7 @@ class CommandRunner {
       throw ProcessException(
         executable,
         const [],
-        '命令失败（退出码 ${result.exitCode}）：${result.stderr}',
+        '命令失败（退出码 ${result.exitCode}）\n标准输出：${result.stdout}\n标准错误：${result.stderr}',
         result.exitCode,
       );
     }

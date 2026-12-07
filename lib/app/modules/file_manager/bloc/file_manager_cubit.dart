@@ -16,8 +16,8 @@ class FileManagerCubit extends Cubit<FileManagerState> {
   bool get _alive => !_closing && !isClosed;
 
   FileManagerCubit({required String deviceSerial, AdbFileService? service})
-      : service = service ?? AdbFileService(deviceSerial: deviceSerial),
-        super(FileManagerState.initial()) {
+    : service = service ?? AdbFileService(deviceSerial: deviceSerial),
+      super(FileManagerState.initial()) {
     _logSubscription = this.service.logStream.listen((raw) {
       if (_alive) appendAppOutput(raw, task: '文件');
     });
@@ -44,25 +44,39 @@ class FileManagerCubit extends Cubit<FileManagerState> {
     if (!_alive) return;
     final generation = ++_readGeneration;
     final normalized = p.posix.normalize(path);
-    _publish(state.copyWith(
+    _publish(
+      state.copyWith(
         status: FileManagerStatus.loading,
         currentPath: normalized,
-        errorMessage: null));
+        errorMessage: null,
+      ),
+    );
     try {
       final files = await service.ls(normalized, useRoot: state.isRootMode);
       if (!_alive || generation != _readGeneration) return;
-      _publish(state.copyWith(
+      _publish(
+        state.copyWith(
           files: files,
           status: FileManagerStatus.success,
           selectedFiles: <FileEntry>{},
-          errorMessage: null));
-    } catch (e) {
+          errorMessage: null,
+        ),
+      );
+    } catch (e, stack) {
       if (generation != _readGeneration) return;
-      _publish(state.copyWith(
+      _publish(
+        state.copyWith(
           files: [],
           selectedFiles: <FileEntry>{},
           status: FileManagerStatus.failure,
-          errorMessage: e.toString()));
+          errorMessage: reportAppError(
+            e,
+            stackTrace: stack,
+            task: '文件',
+            summary: '读取文件失败，请重试',
+          ),
+        ),
+      );
     }
   }
 
@@ -71,19 +85,35 @@ class FileManagerCubit extends Cubit<FileManagerState> {
     if (query.isEmpty) return loadPath(state.currentPath);
     final generation = ++_readGeneration;
     _publish(
-        state.copyWith(status: FileManagerStatus.loading, errorMessage: null));
+      state.copyWith(status: FileManagerStatus.loading, errorMessage: null),
+    );
     try {
-      final files = await service.search(state.currentPath, query,
-          useRoot: state.isRootMode);
+      final files = await service.search(
+        state.currentPath,
+        query,
+        useRoot: state.isRootMode,
+      );
       if (!_alive || generation != _readGeneration) return;
-      _publish(state.copyWith(
+      _publish(
+        state.copyWith(
           files: files,
           selectedFiles: <FileEntry>{},
-          status: FileManagerStatus.success));
-    } catch (e) {
+          status: FileManagerStatus.success,
+        ),
+      );
+    } catch (e, stack) {
       if (generation != _readGeneration) return;
-      _publish(state.copyWith(
-          status: FileManagerStatus.failure, errorMessage: e.toString()));
+      _publish(
+        state.copyWith(
+          status: FileManagerStatus.failure,
+          errorMessage: reportAppError(
+            e,
+            stackTrace: stack,
+            task: '文件',
+            summary: '读取文件失败，请重试',
+          ),
+        ),
+      );
     }
   }
 
@@ -119,14 +149,17 @@ class FileManagerCubit extends Cubit<FileManagerState> {
     unawaited(loadPath(state.currentPath));
   }
 
-  Future<void> _perform(Future<void> Function(bool root, String origin) action,
-      {bool reload = true}) async {
+  Future<void> _perform(
+    Future<void> Function(bool root, String origin) action, {
+    bool reload = true,
+  }) async {
     if (!_alive || _busy) return;
     _busy = true;
     final origin = state.currentPath;
     final root = state.isRootMode;
     _publish(
-        state.copyWith(status: FileManagerStatus.loading, errorMessage: null));
+      state.copyWith(status: FileManagerStatus.loading, errorMessage: null),
+    );
     try {
       await action(root, origin);
       _checkAlive();
@@ -135,11 +168,20 @@ class FileManagerCubit extends Cubit<FileManagerState> {
       } else {
         _publish(state.copyWith(status: FileManagerStatus.success));
       }
-    } catch (error) {
+    } catch (error, stack) {
       if (_alive) {
-        appendAppOutput('任务失败：$error', task: '文件');
-        _publish(state.copyWith(
-            status: FileManagerStatus.failure, errorMessage: error.toString()));
+        final summary = reportAppError(
+          error,
+          stackTrace: stack,
+          task: '文件',
+          summary: '文件操作失败，请重试',
+        );
+        _publish(
+          state.copyWith(
+            status: FileManagerStatus.failure,
+            errorMessage: summary,
+          ),
+        );
       }
     } finally {
       _busy = false;
@@ -149,6 +191,24 @@ class FileManagerCubit extends Cubit<FileManagerState> {
 
   Future<void> deleteFile(FileEntry file) =>
       _perform((root, _) => service.delete(file.path, useRoot: root));
+  Future<void> setPermissions(
+    List<FileEntry> files,
+    String mode, {
+    bool recursive = false,
+  }) => _perform((root, _) async {
+    if (files.any((file) => file.isLink)) {
+      throw const FormatException('请选择实际文件或文件夹，不支持符号链接');
+    }
+    for (final file in files) {
+      _checkAlive();
+      await service.setPermissions(
+        file.path,
+        mode,
+        recursive: recursive && file.isDirectory,
+        useRoot: root,
+      );
+    }
+  });
   Future<void> deleteSelected() {
     final files = state.selectedFiles.toList();
     return _perform((root, _) async {
@@ -175,51 +235,65 @@ class FileManagerCubit extends Cubit<FileManagerState> {
   }
 
   Future<void> downloadFile(FileEntry file, String localPath) => _perform(
-      (root, _) => _transfer(
-          service.pull(file.path, localPath, useRoot: root), file.name),
-      reload: false);
+    (root, _) =>
+        _transfer(service.pull(file.path, localPath, useRoot: root), file.name),
+    reload: false,
+  );
   Future<void> downloadSelected(String localDir) {
     final files = state.selectedFiles.toList();
     return _perform((root, _) async {
       for (final file in files) {
         _checkAlive();
         await _transfer(
-            service.pull(file.path, p.join(localDir, file.name), useRoot: root),
-            file.name);
+          service.pull(file.path, p.join(localDir, file.name), useRoot: root),
+          file.name,
+        );
       }
       clearSelection();
     }, reload: false);
   }
 
-  Future<void> uploadFile(String localPath, String remotePath) =>
-      _perform((root, origin) {
-        final localLooking = remotePath.contains('\\') ||
-            RegExp(r'^[A-Za-z]:').hasMatch(remotePath);
-        final target = localLooking
-            ? p.posix.join(origin, p.basename(localPath))
-            : p.posix.normalize(remotePath);
-        return _transfer(service.push(localPath, target, useRoot: root),
-            p.basename(localPath));
-      });
+  Future<void> uploadFile(String localPath, String remotePath) => _perform((
+    root,
+    origin,
+  ) {
+    final localLooking =
+        remotePath.contains('\\') || RegExp(r'^[A-Za-z]:').hasMatch(remotePath);
+    final target = localLooking
+        ? p.posix.join(origin, p.basename(localPath))
+        : p.posix.normalize(remotePath);
+    return _transfer(
+      service.push(localPath, target, useRoot: root),
+      p.basename(localPath),
+    );
+  });
   Future<void> uploadFiles(List<String> localPaths) {
     final files = List.of(localPaths);
     return _perform((root, origin) async {
       for (final file in files) {
         _checkAlive();
         await _transfer(
-            service.push(file, p.posix.join(origin, p.basename(file)),
-                useRoot: root),
-            p.basename(file));
+          service.push(
+            file,
+            p.posix.join(origin, p.basename(file)),
+            useRoot: root,
+          ),
+          p.basename(file),
+        );
       }
     });
   }
 
-  Future<void> makeDir(String name) => _perform((root, origin) =>
-      service.mkdir(p.posix.join(origin, name), useRoot: root));
-  Future<void> rename(FileEntry entry, String newName) =>
-      _perform((root, _) => service.rename(
-          entry.path, p.posix.join(p.posix.dirname(entry.path), newName),
-          useRoot: root));
+  Future<void> makeDir(String name) => _perform(
+    (root, origin) => service.mkdir(p.posix.join(origin, name), useRoot: root),
+  );
+  Future<void> rename(FileEntry entry, String newName) => _perform(
+    (root, _) => service.rename(
+      entry.path,
+      p.posix.join(p.posix.dirname(entry.path), newName),
+      useRoot: root,
+    ),
+  );
   Future<void> renameSelected(String newName) async {
     if (state.selectedFiles.length == 1) {
       await rename(state.selectedFiles.first, newName);

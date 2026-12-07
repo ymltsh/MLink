@@ -49,6 +49,13 @@ endfunction()
 set(FLUTTER_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/flutter")
 add_subdirectory(${FLUTTER_MANAGED_DIR})
 
+# Bundle SDK aapt2 and its notices before Flutter bundles assets.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_custom_target(app_catalog_helper
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/build_app_catalog.py"
+  VERBATIM)
+add_dependencies(flutter_assemble app_catalog_helper)
+
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 

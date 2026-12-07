@@ -1,5 +1,7 @@
 # 妙联（MLink）
 
+<img src="assets/branding/logo.png" alt="妙联 Logo" width="96" />
+
 基于 Flutter、ADB 和 scrcpy 的 Android 设备连接与屏幕互联工具。主要发布目标为 **Windows x64**；Dart 包名为 `adb_tool`，Windows 可执行文件为 **`code.exe`**。
 
 项目目标是让所有用户都能轻松地在电脑上操控手机，实现轻量化屏幕互联。
@@ -10,18 +12,23 @@
 | --- | --- |
 | Windows x64 | 主要目标，提供安装程序与完整便携 ZIP，首次启动补全私有 ADB / scrcpy 运行环境 |
 | macOS / Linux | 实验性桌面工程，检测系统 ADB / scrcpy；尚未完成真机和发行验收，无正式安装包流程 |
-| Android | 可选调试签名 APK，仍使用 `com.example.code`；不是正式手机发行方案 |
+| Android 7.0+ | 作为控制端通过无线 ADB 或 USB OTG 连接其他设备，提供原生投屏、文件与应用管理；APK 使用独立发布签名，包名仍为 `com.example.code` |
 
 现有界面提供以下功能，具体支持情况取决于设备 Android 版本、授权和 scrcpy 能力：
 
-- USB / 无线连接、显式 IPv4 范围端口扫描、无线调试配对和设备信息读取。扫描发现开放端口，连接成功后才能确认是 ADB 设备；配对端口和连接端口分别填写。
+- USB / 无线连接、局域网 ADB 服务扫描、无线调试配对和设备信息读取。Windows 自动读取已启用的有线/Wi-Fi 物理网卡及真实 IPv4 前缀，过滤 Clash TUN、Wintun、TAP 等虚拟接口；可选择网卡或手动指定范围。仅显示返回有效 ADB 握手响应的地址，避免 TUN 代理接受 TCP 连接造成整段误报；连接后确认设备和授权状态。配对、连接及扫描端口分别填写。
 - 屏幕镜像、音频或摄像头投送、画质配置、录制及单应用虚拟显示。当前管理一个投屏会话，可停止后再启动；普通投屏使用默认码率和尺寸，临时参数可覆盖，DPI 用于虚拟显示。
-- APK 安装、包名查询、应用启动/停止/卸载和进程监控。读取失败展示错误，不以演示数据替代真实设备。
-- 文件浏览、搜索、创建/重命名/删除和上传下载；元数据保留真实类型、时间和符号链接信息。Root 模式传输尚不支持，会明确拒绝。
+- 应用列表显示名称、图标和版本，支持筛选、搜索、安装、启动/停止、禁用/恢复、卸载、清除数据、提取安装包和单应用投屏；运行进程复用应用图标。读取失败展示错误，不以演示数据替代真实设备。
+- 文件浏览、搜索、创建/重命名/删除、上传下载及文件/文件夹权限设置；元数据保留真实类型、时间和符号链接信息。Root 模式传输尚不支持，会明确拒绝。
+- 离线设备可尝试定向重连；设备控制提供普通重启、Fastboot、Recovery 和需要 Root 的热重启。
 - 截图、截图历史和定时截图。
 - 主题、运行环境管理及用户主动触发的应用版本检查。
 
+Android 端直接使用 ADB 协议与目标设备通信，内置投屏服务端，不需要安装桌面工具。无线配对、USB 授权、文件保存和签名说明见 [Android 控制端](docs/ANDROID.md)。本轮仅完成编译，实际设备兼容性由用户验收。
+
 涉及设备的操作使用选中设备的明确标识。切换设备后，尚未完成的旧信息和查询结果不会覆盖新设备；文件、截图和监控页面随设备切换重建。
+
+界面统一采用 Material 3 布局，设备选择位于设置入口上方，运行日志可在右侧展开。页面只显示简短错误提示，详细原因和命令输出集中在日志面板。
 
 ## 首次使用
 
@@ -37,7 +44,7 @@ Windows 使用私有工具绝对路径及子进程环境，不修改系统 PATH�
 
 ## 开发环境
 
-- Flutter **>=3.32.0**、Dart **>=3.8.0 <4.0.0**；CI 固定 Flutter **3.32.8**，以 `pubspec.yaml` 和 `pubspec.lock` 为准。
+- Flutter **>=3.32.0**、Dart **>=3.8.0 <4.0.0**；当前构建与 CI 使用 Flutter **3.47.8**，以 `pubspec.yaml` 和 `pubspec.lock` 为准。
 - Windows 桌面构建需要 Visual Studio 的 C++ 桌面工具链及 Windows SDK。
 - 发布脚本需要 Python 3.9+（CI 使用 3.11）；Windows 安装程序需要 Inno Setup 6；上传远端还需 GitHub CLI 与仓库权限。
 
@@ -48,26 +55,17 @@ flutter run -d windows
 
 本地构建后的入口为 `build/windows/x64/runner/Release/code.exe`。分发时保留整个 Release 目录及其 DLL、data 等依赖；仅复制 EXE 无法组成完整应用。
 
-## 验证
+## 编译与交付
 
 ```powershell
-flutter analyze
-flutter test
-python -m unittest discover -s tests
-python release.py --version 1.0.1 --build 2 --dry-run
+flutter build windows --release
+# 需要安装包和便携 ZIP 时：
+python release.py --version 1.0.2 --build 3 --local-only
 ```
 
-只对本次修改的 Dart 文件执行 `dart format`。普通测试使用可注入的命令和进程，不依赖 Android 真机。覆盖范围及待执行的真机检查见 [测试与验收](docs/TESTING.md)，测试通过不能代替真机验收。
-
-可选真实下载检查（联网并运行已校验工具的版本查询，不连接设备）：
-
-```powershell
-$env:MLINK_TOOLS_SMOKE = '1'
-flutter test test/tool_environment_smoke_test.dart
-Remove-Item Env:MLINK_TOOLS_SMOKE
-```
-
-现有 `file_picker` 依赖会输出桌面插件声明提示；静态分析结果和测试失败应分别如实记录，不通过跳过规则掩盖。
+编译成功即可交付，功能、测试和设备验收由用户负责。默认不运行静态分析、单元 / Widget / 集成测试或冒烟检查。
+只对本次修改的 Dart 文件执行 `dart format`；仅文档或流程配置变更不重建应用。
+CI 仅手动触发 Windows 编译。既有测试及按需运行方式见 [测试与验收](docs/TESTING.md)。
 
 ## 结构与协作
 
@@ -94,7 +92,16 @@ lib/
 
 应用仅在用户点击“设置 → 关于 → 检查更新”时检查自身版本。先数值比较 `x.y.z`，再比较 build；Beta/Beta2 为预发布，不覆盖稳定更新入口。
 
-完整流程见 [update.md](update.md)，配置在 `release_config.json`，工具为 `release.py`。通常先以 `--local-only` 准备并验证产物，提交推送对应源码后，使用同版本和显式构建号 `--skip-build` 上传；产物复用会验证源码指纹和检查记录。Release 先创建草稿，所有资产上传成功后才公开，最后更新稳定 `version.json`。预览不会构建、上传或创建远端 Release。
+完整流程见 [update.md](update.md)，配置在 `release_config.json`。一条命令完成构建、打包、发布及清单更新：
+
+```powershell
+python release.py --version 1.0.2 --build 3 --notes '更新说明'
+# 同时发布 Android APK：
+python release.py --version 1.0.2 --build 3 --notes '更新说明' --android
+```
+
+不要求先准备产物或提交源码，不运行测试或生成准备记录。`--local-only` 只打本地包，`--skip-build` 直接复用版本目录中的产物。
+Release 先创建草稿，全部资产上传成功后公开，最后只提交推送稳定 `version.json`。正式版自动推送清单仍要求 HEAD 与远端一致；源码和配置改动保留在本地，详见发布文档。
 
 ## 许可证
 

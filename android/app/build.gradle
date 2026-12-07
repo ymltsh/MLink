@@ -5,18 +5,22 @@ plugins {
     id "dev.flutter.flutter-gradle-plugin"
 }
 
+def signingProperties = new Properties()
+def signingFile = rootProject.file('key.properties')
+if (signingFile.exists()) signingFile.withInputStream { signingProperties.load(it) }
+
 android {
     namespace = "com.example.code"
-    compileSdk = 35
+    compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_1_8
+        jvmTarget = '17'
     }
 
     defaultConfig {
@@ -24,20 +28,62 @@ android {
         applicationId = "com.example.code"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        minSdkVersion = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (signingFile.exists()) {
+            release {
+                storeFile = rootProject.file(signingProperties.getProperty('storeFile'))
+                storePassword = signingProperties.getProperty('storePassword')
+                keyAlias = signingProperties.getProperty('keyAlias')
+                keyPassword = signingProperties.getProperty('keyPassword')
+            }
+        }
+    }
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.debug
+            signingConfig = signingFile.exists() ? signingConfigs.release : signingConfigs.debug
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }
+
+dependencies {
+    implementation 'com.github.MuntashirAkon:libadb-android:3.1.1'
+    implementation 'org.conscrypt:conscrypt-android:2.5.3'
+    implementation 'androidx.core:core-ktx:1.16.0'
+    implementation 'androidx.documentfile:documentfile:1.1.0'
+    implementation 'org.bouncycastle:bcpkix-jdk15to18:1.81'
+}
+
+def serverAssets = layout.buildDirectory.dir('generated/mlinkAssets')
+android.sourceSets.main.assets.srcDir(serverAssets)
+tasks.register('prepareScrcpyServer') {
+    def server = serverAssets.map { it.file('scrcpy-server') }
+    outputs.file(server)
+    doLast {
+        def expected = '8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e'
+        def target = server.get().asFile
+        def digest = { file -> java.security.MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString() }
+        if (!target.exists() || digest(target) != expected) {
+            target.parentFile.mkdirs()
+            def partial = new File(target.parentFile, 'scrcpy-server.partial')
+            try {
+                def connection = new URL('https://github.com/Genymobile/scrcpy/releases/download/v3.3.4/scrcpy-server-v3.3.4').openConnection()
+                connection.connectTimeout = 30000
+                connection.readTimeout = 60000
+                connection.inputStream.withCloseable { input -> partial.withOutputStream { it << input } }
+                if (digest(partial) != expected) throw new GradleException('scrcpy-server 官方 SHA256 校验失败')
+                java.nio.file.Files.move(partial.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally { partial.delete() }
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn 'prepareScrcpyServer' }
 
 flutter {
     source = "../.."

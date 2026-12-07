@@ -1,6 +1,8 @@
+import 'package:adb_tool/utils/app_output.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/services.dart';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
@@ -207,6 +209,16 @@ class ToolEnvironment extends ChangeNotifier {
         prefs.getString(proxyPreference) ?? AppConfig.defaultToolsProxy,
       );
       if (!_windows) {
+        if (Platform.isAndroid) {
+          await const MethodChannel(
+            'mlink/adb',
+          ).invokeMethod<void>('initialize');
+          _status(
+            ToolPhase.ready,
+            '内置 ADB 协议与 scrcpy 服务端已就绪，连接目标设备的无线调试端口即可使用',
+          );
+          return true;
+        }
         if (!(Platform.isLinux || Platform.isMacOS)) {
           throw const FormatException('自动补全支持 Windows x64；当前平台请手动配置运行环境');
         }
@@ -316,8 +328,16 @@ class ToolEnvironment extends ChangeNotifier {
       });
       _status(ToolPhase.ready, '运行环境已就绪，scrcpy $version');
       return true;
-    } catch (error) {
-      _status(ToolPhase.failed, '运行环境补全失败：$error');
+    } catch (error, stack) {
+      _status(
+        ToolPhase.failed,
+        reportAppError(
+          error,
+          stackTrace: stack,
+          task: '运行环境',
+          summary: '运行环境补全失败，请重试',
+        ),
+      );
       return false;
     } finally {
       try {

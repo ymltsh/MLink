@@ -10,6 +10,7 @@ import '../../tools/services/tool_cancellation.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/file_entry.dart';
+import '../models/file_permissions.dart';
 
 class ADBFileServiceException implements Exception {
   final String message;
@@ -277,6 +278,44 @@ done
     final cmd = 'rm -rf -- ${quotePosix(target)}';
     final res = await _runShell(cmd, useRoot: useRoot);
     if (res.exitCode != 0) throw ADBFileServiceException('删除失败: ${res.stderr}');
+  }
+
+  Future<void> setPermissions(
+    String remotePath,
+    String mode, {
+    bool recursive = false,
+    bool useRoot = false,
+  }) async {
+    final value = FilePermissions.parse(mode);
+    if (remotePath.isEmpty || remotePath.contains('\u0000')) {
+      throw const FormatException('文件路径无效');
+    }
+    final target = quotePosix(_findPath(remotePath));
+    final command =
+        'if [ -L $target ]; then echo "不支持修改符号链接权限" >&2; exit 1; fi; '
+        '[ -f $target ] || [ -d $target ] || exit 1; '
+        'chmod ${recursive ? '-R ' : ''}${FilePermissions.octal(value)} -- $target';
+    ProcessResult result;
+    try {
+      result = await _runShell(command, useRoot: useRoot);
+    } catch (error) {
+      throw ADBFileServiceException(
+        '设置权限未完成：$error${recursive ? '；部分子项可能已修改，请刷新检查' : ''}',
+      );
+    }
+    if (result.exitCode != 0) {
+      throw ADBFileServiceException(
+        '设置权限失败：${result.stderr}${recursive ? '；部分子项可能已修改，请刷新检查' : ''}',
+      );
+    }
+    final verified = await _runShell(
+      "stat -c '%a' -- $target",
+      useRoot: useRoot,
+    );
+    if (verified.exitCode != 0 ||
+        int.tryParse(verified.stdout.toString().trim(), radix: 8) != value) {
+      throw ADBFileServiceException('设备未确认目标权限已生效。共享存储或只读文件系统可能不支持修改权限，请刷新检查。');
+    }
   }
 
   Future<void> mkdir(String remotePath, {bool useRoot = false}) async {

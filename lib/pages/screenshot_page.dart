@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../app/modules/screenshot/bloc/screenshot_cubit.dart';
 import '../app/modules/screenshot/bloc/screenshot_state.dart';
 import '../app/modules/screenshot/services/screenshot_service.dart';
+import '../app/widgets/workspace_components.dart';
 
 class _CaptureIntent extends Intent {
   const _CaptureIntent();
@@ -11,28 +12,26 @@ class _CaptureIntent extends Intent {
 
 class ScreenshotPage extends StatelessWidget {
   final String serial;
-  const ScreenshotPage({super.key, required this.serial});
+  final ScreenshotService? service;
+  const ScreenshotPage({super.key, required this.serial, this.service});
 
   @override
-  Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (_) => ScreenshotCubit(ScreenshotService()),
-      child: _ScreenshotView(serial: serial),
-    );
-  }
+  Widget build(BuildContext context) => BlocProvider(
+    create: (_) => ScreenshotCubit(service ?? ScreenshotService()),
+    child: _ScreenshotView(serial: serial),
+  );
 }
 
 class _ScreenshotView extends StatefulWidget {
   final String serial;
   const _ScreenshotView({required this.serial});
-
   @override
   State<_ScreenshotView> createState() => _ScreenshotViewState();
 }
 
 class _ScreenshotViewState extends State<_ScreenshotView> {
-  late ScreenshotCubit cubit;
   final _intervalController = TextEditingController();
+  late final ScreenshotCubit cubit;
 
   @override
   void initState() {
@@ -48,22 +47,22 @@ class _ScreenshotViewState extends State<_ScreenshotView> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    // keyboard shortcuts: Enter / Space to capture
-    return Shortcuts(
-      shortcuts: {
-        LogicalKeySet(LogicalKeyboardKey.enter): const _CaptureIntent(),
-        LogicalKeySet(LogicalKeyboardKey.space): const _CaptureIntent(),
+  Widget build(BuildContext context) => Shortcuts(
+    shortcuts: const {
+      SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true):
+          _CaptureIntent(),
+    },
+    child: Actions(
+      actions: {
+        _CaptureIntent: CallbackAction<_CaptureIntent>(
+          onInvoke: (_) {
+            cubit.capture(widget.serial);
+            return null;
+          },
+        ),
       },
-      child: Actions(
-        actions: {
-          _CaptureIntent: CallbackAction<_CaptureIntent>(
-            onInvoke: (intent) {
-              cubit.capture(widget.serial);
-              return null;
-            },
-          ),
-        },
+      child: Focus(
+        autofocus: true,
         child: BlocConsumer<ScreenshotCubit, ScreenshotState>(
           listenWhen: (previous, current) =>
               previous.continuousCaptureInterval !=
@@ -71,248 +70,222 @@ class _ScreenshotViewState extends State<_ScreenshotView> {
           listener: (_, state) {
             final value = state.continuousCaptureInterval.toString();
             if (_intervalController.text != value) {
-              _intervalController.value = TextEditingValue(
-                text: value,
-                selection: TextSelection.collapsed(offset: value.length),
-              );
+              _intervalController.text = value;
             }
           },
-          builder: (context, state) {
-            final latest = state.latestScreenshot;
-            return Padding(
-              padding: const EdgeInsets.all(8.0),
-              child: Row(
-                children: [
-                  Expanded(
-                    flex: 7,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: Container(
-                            color: Colors.black12,
-                            child: Stack(
-                              children: [
-                                if (latest != null && latest.existsSync())
-                                  Center(
-                                    child: GestureDetector(
-                                      onTap: () => cubit.open(latest),
-                                      child: Image.file(
-                                        latest,
-                                        fit: BoxFit.contain,
-                                        width: double.infinity,
-                                        height: double.infinity,
-                                      ),
-                                    ),
-                                  )
-                                else
-                                  const Center(child: Text('暂无截图')),
-                                if (state.isCapturing)
-                                  Positioned.fill(
-                                    child: Container(
-                                      color: Colors.black26,
-                                      child: const Center(
-                                        child: CircularProgressIndicator(),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
+          builder: (context, state) => Padding(
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: state.isCapturing
+                          ? null
+                          : () => cubit.capture(widget.serial),
+                      icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                      label: Text(state.isCapturing ? '正在截图…' : '立即截图'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => state.isContinuousCapturing
+                          ? cubit.stopContinuousCapture()
+                          : cubit.startContinuousCapture(widget.serial),
+                      icon: Icon(
+                        state.isContinuousCapturing
+                            ? Icons.stop_rounded
+                            : Icons.timer_outlined,
+                        size: 18,
+                      ),
+                      label: Text(
+                        state.isContinuousCapturing ? '停止连续截图' : '连续截图',
+                      ),
+                    ),
+                    SizedBox(
+                      width: 130,
+                      child: TextFormField(
+                        controller: _intervalController,
+                        keyboardType: TextInputType.number,
+                        autovalidateMode: AutovalidateMode.onUserInteraction,
+                        decoration: const InputDecoration(
+                          labelText: '间隔（秒）',
+                          helperText: '1–60 秒',
                         ),
-                        const SizedBox(height: 8),
-                        if (state.errorMessage != null)
-                          Text(
-                            state.errorMessage!,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                          ),
-                        // 连续截屏控制区域
-                        Column(
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
+                        validator: (text) {
+                          final interval = int.tryParse(text ?? '');
+                          return interval == null ||
+                                  interval < 1 ||
+                                  interval > 60
+                              ? '请输入 1–60'
+                              : null;
+                        },
+                        onChanged: (text) {
+                          final interval = int.tryParse(text);
+                          if (interval != null &&
+                              interval >= 1 &&
+                              interval <= 60) {
+                            cubit.setContinuousCaptureInterval(
+                              interval,
+                              serial: widget.serial,
+                            );
+                          }
+                        },
+                      ),
+                    ),
+                    if (state.latestScreenshot != null)
+                      TextButton.icon(
+                        onPressed: () => cubit.open(state.latestScreenshot!),
+                        icon: const Icon(Icons.open_in_new, size: 18),
+                        label: const Text('打开截图'),
+                      ),
+                    if (state.isContinuousCapturing)
+                      Text(
+                        '已捕获 ${state.continuousCaptureCount} 张',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                  ],
+                ),
+                if (state.errorMessage != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: WorkspaceNotice(state.errorMessage!, error: true),
+                  ),
+                const SizedBox(height: 16),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final wide = constraints.maxWidth >= 820;
+                      final preview = _preview(context, state);
+                      final history = _history(
+                        context,
+                        state,
+                        horizontal: !wide,
+                      );
+                      return wide
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                ElevatedButton.icon(
-                                  icon: state.isCapturing
-                                      ? const SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(Icons.camera_alt),
-                                  label: const Text('立即截屏'),
-                                  onPressed: state.isCapturing
-                                      ? null
-                                      : () => cubit.capture(widget.serial),
-                                ),
-                                const SizedBox(width: 12),
-                                ElevatedButton.icon(
-                                  icon: state.isContinuousCapturing
-                                      ? const Icon(
-                                          Icons.stop,
-                                          color: Colors.red,
-                                        )
-                                      : const Icon(Icons.timer),
-                                  label: Text(
-                                    state.isContinuousCapturing
-                                        ? '停止连续截屏'
-                                        : '开始连续截屏',
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: state.isContinuousCapturing
-                                        ? Colors.red.shade100
-                                        : null,
-                                  ),
-                                  onPressed: () {
-                                    if (state.isContinuousCapturing) {
-                                      cubit.stopContinuousCapture();
-                                    } else {
-                                      cubit.startContinuousCapture(
-                                        widget.serial,
-                                      );
-                                    }
-                                  },
-                                ),
+                                Expanded(flex: 7, child: preview),
+                                const SizedBox(width: 20),
+                                Expanded(flex: 3, child: history),
                               ],
-                            ),
-                            const SizedBox(height: 8),
-                            // 连续截屏设置
-                            if (state.isContinuousCapturing)
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const Text('截屏计数:'),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '${state.continuousCaptureCount}',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
-                                      color: Colors.blue,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            const SizedBox(height: 8),
-                            // 间隔时间设置
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                const Text('间隔时间(秒):'),
-                                const SizedBox(width: 8),
+                                Expanded(child: preview),
+                                const SizedBox(height: 12),
                                 SizedBox(
-                                  width: 80,
-                                  child: TextField(
-                                    decoration: const InputDecoration(
-                                      isDense: true,
-                                      contentPadding: EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 4,
-                                      ),
-                                    ),
-                                    keyboardType: TextInputType.number,
-                                    controller: _intervalController,
-                                    onChanged: (value) {
-                                      final interval = int.tryParse(value);
-                                      if (interval != null &&
-                                          interval >= 1 &&
-                                          interval <= 60) {
-                                        cubit.setContinuousCaptureInterval(
-                                          interval,
-                                          serial: widget.serial,
-                                        );
-                                      }
-                                    },
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                IconButton(
-                                  icon: const Icon(Icons.remove),
-                                  onPressed: () {
-                                    final newInterval =
-                                        state.continuousCaptureInterval - 1;
-                                    if (newInterval >= 1) {
-                                      cubit.setContinuousCaptureInterval(
-                                        newInterval,
-                                        serial: widget.serial,
-                                      );
-                                    }
-                                  },
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.add),
-                                  onPressed: () {
-                                    final newInterval =
-                                        state.continuousCaptureInterval + 1;
-                                    if (newInterval <= 60) {
-                                      cubit.setContinuousCaptureInterval(
-                                        newInterval,
-                                        serial: widget.serial,
-                                      );
-                                    }
-                                  },
+                                  height: constraints.maxHeight < 320
+                                      ? 92
+                                      : 132,
+                                  child: history,
                                 ),
                               ],
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
+                            );
+                    },
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 3,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Text(
-                          '历史截图',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 8),
-                        Expanded(
-                          child: state.history.isEmpty
-                              ? const Center(child: Text('无历史记录'))
-                              : GridView.builder(
-                                  gridDelegate:
-                                      const SliverGridDelegateWithFixedCrossAxisCount(
-                                        crossAxisCount: 2,
-                                        childAspectRatio: 1,
-                                      ),
-                                  itemCount: state.history.length,
-                                  itemBuilder: (context, index) {
-                                    final file = state.history[index];
-                                    return GestureDetector(
-                                      onTap: () {
-                                        cubit.setPreview(file);
-                                      },
-                                      onDoubleTap: () => cubit.open(file),
-                                      child: Card(
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(4.0),
-                                          child: Image.file(
-                                            file,
-                                            fit: BoxFit.cover,
-                                          ),
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
         ),
       ),
-    );
-  }
+    ),
+  );
+
+  Widget _preview(BuildContext context, ScreenshotState state) => Card(
+    clipBehavior: Clip.antiAlias,
+    child: Stack(
+      children: [
+        Positioned.fill(
+          child: ColoredBox(
+            color: Theme.of(context).colorScheme.surfaceContainer,
+            child: state.latestScreenshot == null
+                ? const WorkspaceEmptyState(
+                    icon: Icons.image_outlined,
+                    title: '暂无截图',
+                    message: '点击“立即截图”，在此查看设备画面。',
+                  )
+                : GestureDetector(
+                    onDoubleTap: () => cubit.open(state.latestScreenshot!),
+                    child: Image.file(
+                      state.latestScreenshot!,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) =>
+                          const Center(child: Text('图片无法读取，请重新截图。')),
+                    ),
+                  ),
+          ),
+        ),
+        if (state.isCapturing)
+          const Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: LinearProgressIndicator(),
+          ),
+      ],
+    ),
+  );
+
+  Widget _history(
+    BuildContext context,
+    ScreenshotState state, {
+    required bool horizontal,
+  }) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '本机截图历史（${state.history.length}）',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: state.history.isEmpty
+                ? const Center(child: Text('暂无历史截图'))
+                : GridView.builder(
+                    scrollDirection: horizontal
+                        ? Axis.horizontal
+                        : Axis.vertical,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: horizontal ? 1 : 2,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                    ),
+                    itemCount: state.history.length,
+                    itemBuilder: (context, index) {
+                      final file = state.history[index];
+                      return Tooltip(
+                        message: '查看截图 · 双击打开',
+                        child: Material(
+                          color: Theme.of(context).colorScheme.surfaceContainer,
+                          borderRadius: BorderRadius.circular(6),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => cubit.setPreview(file),
+                            onDoubleTap: () => cubit.open(file),
+                            child: Image.file(
+                              file,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) =>
+                                  const Icon(Icons.broken_image_outlined),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    ),
+  );
 }

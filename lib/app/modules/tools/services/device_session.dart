@@ -72,8 +72,11 @@ class DeviceSession {
       return List.of(command);
     }
     _requireSerial();
-    if (command.skip(1).contains('-s') ||
-        command.skip(1).contains('--serial')) {
+    if (command.first == 'adb' &&
+        command.length > 1 &&
+        command[1] != 'shell' &&
+        (command.skip(1).contains('-s') ||
+            command.skip(1).contains('--serial'))) {
       throw ArgumentError('设备目标必须由会话指定');
     }
     return [command.first, '-s', serial!, ...command.skip(1)];
@@ -88,11 +91,16 @@ class DeviceSession {
   Future<ProcessResult> run(
     List<String> command, {
     ToolCancellation? cancellation,
+    Duration timeout = const Duration(seconds: 30),
   }) async {
     cancellation?.check();
     final bound = bind(command);
     final result = _runner == null
-        ? await _commands.run(bound, cancellation: cancellation)
+        ? await _commands.run(
+            bound,
+            cancellation: cancellation,
+            timeout: timeout,
+          )
         : await _runner(bound.first, bound.sublist(1));
     cancellation?.check();
     CommandRunner.check(result, bound.first);

@@ -26,6 +26,7 @@ UninstallDisplayIcon={app}\code.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\..\windows\runner\resources\app_icon.ico
 CloseApplications=yes
 RestartApplications=no
 

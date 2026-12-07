@@ -1,4 +1,9 @@
+import 'package:adb_tool/utils/app_output.dart';
+import 'package:adb_tool/app/widgets/view_logs_button.dart';
 import 'package:flutter/material.dart';
+import 'dart:io';
+import '../../../../pages/local_files_page.dart';
+import '../../../widgets/app_logo.dart';
 
 import '../services/tool_environment.dart';
 
@@ -39,8 +44,9 @@ class ToolEnvironmentCard extends StatelessWidget {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('取消')),
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('取消'),
+          ),
           FilledButton(
             onPressed: () {
               if (formKey.currentState!.validate()) {
@@ -55,10 +61,24 @@ class ToolEnvironmentCard extends StatelessWidget {
     if (result != null) {
       try {
         await tools.setProxy(result);
-      } catch (error) {
+      } catch (error, stack) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('$error')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                reportAppError(
+                  error,
+                  stackTrace: stack,
+                  task: '运行环境',
+                  summary: '配置下载源失败，请查看日志',
+                ),
+              ),
+              action: SnackBarAction(
+                label: '查看日志',
+                onPressed: () => showLogPanel(context),
+              ),
+            ),
+          );
         }
       }
     }
@@ -71,57 +91,80 @@ class ToolEnvironmentCard extends StatelessWidget {
       animation: tools,
       builder: (context, _) => Card(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('ADB / scrcpy 运行环境',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              const Text(
+                'ADB / scrcpy 运行环境',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+              ),
               const SizedBox(height: 8),
-              const Text('首次运行自动补齐官方最新环境，完成后可离线使用。'),
-              const Text('版本和校验信息直连 GitHub，下载源只加速运行包。'),
               const SizedBox(height: 12),
               Text(tools.message),
+              if (tools.phase == ToolPhase.failed) const ViewLogsButton(),
               if (tools.busy) ...[
                 const SizedBox(height: 8),
                 LinearProgressIndicator(value: tools.progress),
                 if (tools.progress != null)
                   Text('${(tools.progress! * 100).toStringAsFixed(0)}%'),
               ],
-              if (tools.directory != null) ...[
-                const SizedBox(height: 8),
-                SelectableText('安装位置：${tools.directory}'),
-              ],
-              const SizedBox(height: 8),
-              Text(
-                  '下载源：${tools.proxyBase.isEmpty ? 'GitHub 直连' : tools.proxyBase}'),
+              if (!Platform.isAndroid)
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('详细信息'),
+                  children: [
+                    if (tools.directory != null)
+                      SelectableText('安装位置：${tools.directory}'),
+                    const SizedBox(height: 8),
+                    Text(
+                      '下载源：${tools.proxyBase.isEmpty ? 'GitHub 直连' : tools.proxyBase}',
+                    ),
+                  ],
+                ),
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  FilledButton.icon(
-                    onPressed: tools.busy
-                        ? null
-                        : () async {
-                            if (await tools.ensure(
-                                force: tools.directory != null)) {
-                              onReady?.call();
-                            }
-                          },
-                    icon: const Icon(Icons.download),
-                    label: Text(tools.phase == ToolPhase.failed
-                        ? '重试补全'
-                        : tools.directory != null
-                            ? '更新到最新版本'
-                            : '补全运行环境'),
-                  ),
-                  TextButton(
-                    onPressed:
-                        tools.busy ? null : () => _configure(context, tools),
-                    child: const Text('配置下载源'),
-                  ),
+                  if (Platform.isAndroid)
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const LocalFilesPage(),
+                        ),
+                      ),
+                      icon: const Icon(Icons.folder_open),
+                      label: const Text('本机文件'),
+                    ),
+                  if (!Platform.isAndroid)
+                    FilledButton.icon(
+                      onPressed: tools.busy
+                          ? null
+                          : () async {
+                              if (await tools.ensure(
+                                force: tools.directory != null,
+                              )) {
+                                onReady?.call();
+                              }
+                            },
+                      icon: const Icon(Icons.download),
+                      label: Text(
+                        tools.phase == ToolPhase.failed
+                            ? '重试补全'
+                            : tools.directory != null
+                            ? '更新环境'
+                            : '补全运行环境',
+                      ),
+                    ),
+                  if (!Platform.isAndroid)
+                    TextButton(
+                      onPressed: tools.busy
+                          ? null
+                          : () => _configure(context, tools),
+                      child: const Text('配置下载源'),
+                    ),
                 ],
               ),
             ],
@@ -144,11 +187,23 @@ class ToolBootstrap extends StatefulWidget {
 
 class _ToolBootstrapState extends State<ToolBootstrap> {
   bool _ready = false;
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
+  void _showLogs() {
+    if (mounted && !_ready) _scaffoldKey.currentState?.openEndDrawer();
+  }
+
+  @override
+  void dispose() {
+    logPanelRequests.removeListener(_showLogs);
+    super.dispose();
+  }
+
   ToolEnvironment get _tools => widget.environment ?? ToolEnvironment.instance;
 
   @override
   void initState() {
     super.initState();
+    logPanelRequests.addListener(_showLogs);
     _prepare();
   }
 
@@ -161,7 +216,38 @@ class _ToolBootstrapState extends State<ToolBootstrap> {
   Widget build(BuildContext context) {
     if (_ready) return widget.child;
     return Scaffold(
-      appBar: AppBar(title: const Text('欢迎使用妙联')),
+      key: _scaffoldKey,
+      endDrawer: Drawer(
+        width: 380,
+        child: SafeArea(
+          child: Column(
+            children: [
+              ListTile(
+                title: const Text('运行日志'),
+                trailing: IconButton(
+                  tooltip: '关闭日志',
+                  onPressed: () => _scaffoldKey.currentState?.closeEndDrawer(),
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: ValueListenableBuilder<String>(
+                    valueListenable: appOutputNotifier,
+                    builder: (_, value, __) =>
+                        SelectableText(value.isEmpty ? '暂无运行日志' : value),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      appBar: AppBar(
+        leading: const Padding(padding: EdgeInsets.all(12), child: AppLogo()),
+        title: const Text('欢迎使用妙联'),
+      ),
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -171,10 +257,11 @@ class _ToolBootstrapState extends State<ToolBootstrap> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 ToolEnvironmentCard(
-                    environment: _tools,
-                    onReady: () {
-                      if (mounted) setState(() => _ready = true);
-                    }),
+                  environment: _tools,
+                  onReady: () {
+                    if (mounted) setState(() => _ready = true);
+                  },
+                ),
                 AnimatedBuilder(
                   animation: _tools,
                   builder: (context, _) => TextButton(

@@ -1,8 +1,10 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "network_interfaces.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -25,6 +27,25 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  network_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "mlink/network_interfaces",
+      &flutter::StandardMethodCodec::GetInstance());
+  network_channel_->SetMethodCallHandler([](
+      const flutter::MethodCall<flutter::EncodableValue>& call,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+    if (call.method_name() != "list") {
+      result->NotImplemented();
+      return;
+    }
+    uint32_t error = 0;
+    auto interfaces = ReadNetworkInterfaces(&error);
+    if (error != 0) {
+      result->Error("network_interfaces", "读取本机网卡失败",
+                    flutter::EncodableValue(static_cast<int64_t>(error)));
+      return;
+    }
+    result->Success(flutter::EncodableValue(interfaces));
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -40,6 +61,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  network_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

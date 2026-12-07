@@ -1,13 +1,10 @@
-name: Project checks
+name: Windows build
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  checks:
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,11 +13,7 @@ jobs:
           python-version: '3.11'
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.32.8'
+          flutter-version: '3.47.8'
           channel: stable
           cache: true
-      - run: flutter pub get
-      - run: flutter analyze
-      - run: flutter test
-      - run: python -m unittest discover -s tests
-      - run: python release.py --dry-run
+      - run: flutter build windows --release

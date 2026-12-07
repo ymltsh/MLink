@@ -1,9 +1,13 @@
+import 'package:adb_tool/app/widgets/view_logs_button.dart';
+import 'package:adb_tool/utils/app_output.dart';
 import 'package:flutter/material.dart';
 import '../core/config/app_config.dart';
 import '../app/modules/settings/widgets/update_check_tile.dart';
 import '../app/modules/tools/widgets/tool_environment_card.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import '../utils/settings_manager.dart'; // 添加这一行
+import '../utils/settings_manager.dart';
+import '../app/widgets/workspace_components.dart';
+import '../app/widgets/app_logo.dart';
 import 'package:adb_tool/app/modules/settings/bloc/theme_cubit.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -11,6 +15,7 @@ class SettingsPage extends StatelessWidget {
   final TextEditingController defaultResolutionController;
   final TextEditingController defaultDpiController;
   final Future<bool> Function(List<String>) onRunCommand;
+  final bool canControlDevice;
   final bool keepScreenOn;
   final bool showTouches;
   final bool autoScanAndConnect;
@@ -37,6 +42,7 @@ class SettingsPage extends StatelessWidget {
     required this.defaultResolutionController,
     required this.defaultDpiController,
     required this.onRunCommand,
+    this.canControlDevice = true,
     required this.keepScreenOn,
     required this.showTouches,
     required this.autoScanAndConnect,
@@ -58,483 +64,410 @@ class SettingsPage extends StatelessWidget {
     required this.onManualCleanAdbProcess,
   });
 
-  Widget _buildPersonalizationSection(BuildContext context) {
-    final List<Color> presetColors = [
-      const Color(0xFF0ABAB5), // 蒂芙尼蓝
-      Colors.blue,
-      Colors.purple,
-      Colors.green,
-      Colors.orange,
-      Colors.red,
-      Colors.pink,
-      Colors.teal,
-    ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('个性化', style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        BlocBuilder<ThemeCubit, ThemeState>(
-          builder: (context, state) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // 实时预览当前 seed color
-                Row(
-                  children: [
-                    const Text('当前主题色：'),
-                    const SizedBox(width: 8),
-                    Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: state.seedColor,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.grey.shade300),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '#${state.seedColor.toARGB32().toRadixString(16).toUpperCase()}',
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                const Text('外观模式'),
-                const SizedBox(height: 8),
-                SegmentedButton<ThemeMode>(
-                  segments: <ButtonSegment<ThemeMode>>[
-                    ButtonSegment(
-                      value: ThemeMode.system,
-                      label: const Icon(Icons.brightness_auto),
-                    ),
-                    ButtonSegment(
-                      value: ThemeMode.light,
-                      label: const Icon(Icons.wb_sunny),
-                    ),
-                    ButtonSegment(
-                      value: ThemeMode.dark,
-                      label: const Icon(Icons.dark_mode),
-                    ),
-                  ],
-                  selected: <ThemeMode>{state.themeMode},
-                  onSelectionChanged: (newSelection) {
-                    final mode = newSelection.first;
-                    context.read<ThemeCubit>().setThemeMode(mode);
-                  },
-                ),
-                const SizedBox(height: 12),
-                const Text('主题强调色'),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: presetColors.map((color) {
-                    final selected =
-                        color.toARGB32() == state.seedColor.toARGB32();
-                    return InkWell(
-                      onTap: () =>
-                          context.read<ThemeCubit>().setSeedColor(color),
-                      borderRadius: BorderRadius.circular(24),
-                      child: Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: color,
-                        ),
-                        child: selected
-                            ? const Icon(Icons.check, color: Colors.white)
-                            : null,
-                      ),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    ElevatedButton.icon(
-                      onPressed: () async {
-                        // 弹出对话框输入自定义 Hex 颜色
-                        String? result = await showDialog<String>(
-                          context: context,
-                          builder: (context) {
-                            String hex = '';
-                            Color preview = Colors.transparent;
-                            return StatefulBuilder(
-                              builder: (context, setState) {
-                                return AlertDialog(
-                                  title: const Text('输入自定义颜色 (Hex)'),
-                                  content: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      TextField(
-                                        decoration: const InputDecoration(
-                                          prefixText: '#',
-                                          hintText: 'e.g. 0ABAB5 或 FF0ABAB5',
-                                        ),
-                                        onChanged: (v) {
-                                          hex = v.trim();
-                                          final cleaned = v
-                                              .replaceAll('#', '')
-                                              .replaceAll('0x', '');
-                                          if (RegExp(
-                                            r'^[0-9a-fA-F]{6}$',
-                                          ).hasMatch(cleaned)) {
-                                            preview = Color(
-                                              int.parse('0xFF$cleaned'),
-                                            );
-                                          } else if (RegExp(
-                                            r'^[0-9a-fA-F]{8}$',
-                                          ).hasMatch(cleaned)) {
-                                            preview = Color(
-                                              int.parse('0x$cleaned'),
-                                            );
-                                          } else {
-                                            preview = Colors.transparent;
-                                          }
-                                          setState(() {});
-                                        },
-                                      ),
-                                      const SizedBox(height: 12),
-                                      Row(
-                                        children: [
-                                          const Text('预览：'),
-                                          const SizedBox(width: 8),
-                                          Container(
-                                            width: 36,
-                                            height: 36,
-                                            decoration: BoxDecoration(
-                                              color: preview,
-                                              shape: BoxShape.circle,
-                                              border: Border.all(
-                                                color: Colors.grey.shade300,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () =>
-                                          Navigator.of(context).pop(),
-                                      child: const Text('取消'),
-                                    ),
-                                    TextButton(
-                                      onPressed: () {
-                                        Navigator.of(context).pop(hex);
-                                      },
-                                      child: const Text('确定'),
-                                    ),
-                                  ],
-                                );
-                              },
-                            );
-                          },
-                        );
-
-                        if (!context.mounted) return;
-                        if (result != null && result.trim().isNotEmpty) {
-                          final cleaned = result
-                              .replaceAll('#', '')
-                              .replaceAll('0x', '');
-                          try {
-                            Color newColor;
-                            if (RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(cleaned)) {
-                              newColor = Color(int.parse('0xFF$cleaned'));
-                            } else if (RegExp(
-                              r'^[0-9a-fA-F]{8}$',
-                            ).hasMatch(cleaned)) {
-                              newColor = Color(int.parse('0x$cleaned'));
-                            } else {
-                              throw FormatException('Invalid hex');
-                            }
-                            await context.read<ThemeCubit>().setSeedColor(
-                              newColor,
-                            );
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    '主题颜色已应用: #${cleaned.toUpperCase()}',
-                                  ),
-                                ),
-                              );
-                            }
-                          } catch (e) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('无效的十六进制颜色')),
-                              );
-                            }
-                          }
-                        }
-                      },
-                      icon: const Icon(Icons.edit),
-                      label: const Text('自定义颜色'),
-                    ),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Text('输入 6 或 8 位十六进制颜色代码，例如 0ABAB5 或 FF0ABAB5'),
-                    ),
-                  ],
-                ),
-              ],
-            );
-          },
-        ),
-      ],
-    );
-  }
-
   @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        _buildDefaultSettings(),
-        const SizedBox(height: 16),
-        const ToolEnvironmentCard(),
-        const SizedBox(height: 16),
-        _buildPersonalizationSection(context),
-        const Divider(),
-        _buildDeviceSettings(),
-        const Divider(),
-        _buildAboutSection(),
-      ],
-    );
-  }
-
-  Widget _buildDefaultSettings() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('默认设置', style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        Row(
+  Widget build(BuildContext context) => ListView(
+    padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+    children: [
+      WorkspaceColumns(
+        primary: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: TextField(
-                controller: defaultBitrateController,
-                decoration: const InputDecoration(
-                  labelText: '默认码率（M）',
-                  hintText: '例如：8',
-                ),
-                onChanged: (value) {
-                  SettingsManager.saveSettings(defaultBitrate: value);
-                },
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: TextField(
-                controller: defaultResolutionController,
-                decoration: const InputDecoration(
-                  labelText: '默认分辨率最大值',
-                  hintText: '例如：1080',
-                ),
-                onChanged: (value) {
-                  SettingsManager.saveSettings(defaultResolution: value);
-                },
+            _appearance(context),
+            const SizedBox(height: 20),
+            WorkspaceSection(
+              title: '投屏默认值',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _number(
+                    defaultBitrateController,
+                    '默认码率（Mbps）',
+                    1000,
+                    (value) =>
+                        SettingsManager.saveSettings(defaultBitrate: value),
+                  ),
+                  const SizedBox(height: 16),
+                  _number(
+                    defaultResolutionController,
+                    '默认最大边长（px）',
+                    32768,
+                    (value) =>
+                        SettingsManager.saveSettings(defaultResolution: value),
+                  ),
+                  const SizedBox(height: 16),
+                  _number(
+                    defaultDpiController,
+                    '虚拟显示 DPI',
+                    32768,
+                    (value) => SettingsManager.saveSettings(defaultDpi: value),
+                  ),
+                  const SizedBox(height: 12),
+                  _switch(
+                    '投屏时关闭手机屏幕',
+                    '投屏操作时关闭目标设备屏幕',
+                    turnScreenOff,
+                    onTurnScreenOffChanged,
+                  ),
+                  _switch(
+                    '默认传输音频',
+                    '传输目标设备的声音',
+                    !disableAudio,
+                    (value) => onDisableAudioChanged(!value),
+                  ),
+                  _switch(
+                    '默认录制视频',
+                    '投屏启动时同时录制',
+                    enableRecording,
+                    onEnableRecordingChanged,
+                  ),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('高级投屏默认值'),
+                    children: [
+                      _switch(
+                        'H.265 编码',
+                        '需要设备编码器支持',
+                        enableH265,
+                        onEnableH265Changed,
+                      ),
+                      _switch(
+                        '转发物理键盘',
+                        '使用 UHID 模式转发键盘输入',
+                        enablePhysicalKeyboard,
+                        onEnablePhysicalKeyboardChanged,
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: defaultDpiController,
-          decoration: const InputDecoration(
-            labelText: '默认虚拟显示 DPI（单App投屏）',
-            hintText: '例如：420',
-          ),
-          onChanged: (value) {
-            SettingsManager.saveSettings(defaultDpi: value);
-          },
+        secondary: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const ToolEnvironmentCard(),
+            const SizedBox(height: 20),
+            WorkspaceSection(
+              title: '连接与设备偏好',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _switch(
+                    '启动时自动扫描连接',
+                    '读取当前物理网卡网段并使用已保存端口',
+                    autoScanAndConnect,
+                    onAutoScanAndConnectChanged,
+                  ),
+                  _switch(
+                    '保持屏幕常亮',
+                    canControlDevice ? '立即应用到当前设备' : '请先选择设备',
+                    keepScreenOn,
+                    canControlDevice
+                        ? (value) => _applyDevice(
+                            context,
+                            [
+                              'adb',
+                              'shell',
+                              'settings',
+                              'put',
+                              'system',
+                              'screen_off_timeout',
+                              value ? '2147483647' : '60000',
+                            ],
+                            onKeepScreenOnChanged,
+                            value,
+                          )
+                        : null,
+                  ),
+                  _switch(
+                    '显示触摸点',
+                    canControlDevice ? '立即应用到当前设备' : '请先选择设备',
+                    showTouches,
+                    canControlDevice
+                        ? (value) => _applyDevice(
+                            context,
+                            [
+                              'adb',
+                              'shell',
+                              'settings',
+                              'put',
+                              'system',
+                              'show_touches',
+                              value ? '1' : '0',
+                            ],
+                            onShowTouchesChanged,
+                            value,
+                          )
+                        : null,
+                  ),
+                  const Divider(),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('本应用进程维护'),
+                    children: [
+                      _switch(
+                        '启动时清理本应用 ADB 客户端',
+                        '保留共享 ADB 服务与其他应用的进程',
+                        autoCleanAdbProcess,
+                        onAutoCleanAdbProcessChanged,
+                      ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          onPressed: onManualCleanAdbProcess,
+                          icon: const Icon(
+                            Icons.cleaning_services_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('立即清理本应用客户端'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            WorkspaceSection(
+              title: '关于妙联',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '妙联 MLink',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: AppLogo(size: 64),
+                  ),
+                  const SizedBox(height: 8),
+                  const SizedBox(height: 16),
+                  const Text(
+                    '版本 ${AppConfig.appVersion}+${AppConfig.appBuild}',
+                  ),
+                  const SizedBox(height: 4),
+                  const Text('开源协议：${AppConfig.appLicense}'),
+                  const SizedBox(height: 12),
+                  const UpdateCheckTile(),
+                  TextButton(
+                    onPressed: () => showLicensePage(
+                      context: context,
+                      applicationName: AppConfig.appName,
+                      applicationVersion:
+                          '${AppConfig.appVersion}+${AppConfig.appBuild}',
+                    ),
+                    child: const Text('开源许可'),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
-      ],
-    );
-  }
+      ),
+    ],
+  );
 
-  Widget _buildDeviceSettings() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('设备设置', style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        // 熄屏投送
-        SwitchListTile(
-          title: const Text('熄屏投送'),
-          subtitle: const Text('投屏时自动关闭设备屏幕'),
-          value: turnScreenOff,
-          onChanged: (value) {
-            onTurnScreenOffChanged(value);
-            SettingsManager.saveSettings(turnScreenOff: value);
-          },
-        ),
-        // 保持屏幕常亮
-        SwitchListTile(
-          title: const Text('保持屏幕常亮'),
-          subtitle: const Text('防止设备自动锁屏'),
-          value: keepScreenOn,
-          onChanged: (value) async {
-            try {
-              final success = await onRunCommand([
-                'adb',
-                'shell',
-                'settings',
-                'put',
-                'system',
-                'screen_off_timeout',
-                value ? '2147483647' : '60000',
-              ]);
-              if (success) {
-                onKeepScreenOnChanged(value);
-                await SettingsManager.saveSettings(keepScreenOn: value);
-              }
-            } catch (e) {
-              debugPrint('屏幕常亮设置失败: $e');
-            }
-          },
-        ),
-        // 添加自动扫描连接开关
-        SwitchListTile(
-          title: const Text('启动时自动扫描连接'),
-          subtitle: const Text('启动时按已保存的扫描范围和端口扫描并连接设备'),
-          value: autoScanAndConnect,
-          onChanged: (value) {
-            onAutoScanAndConnectChanged(value);
-            SettingsManager.saveSettings(autoScanAndConnect: value);
-          },
-        ),
-        // 显示触摸点
-        SwitchListTile(
-          title: const Text('显示触摸点'),
-          subtitle: const Text('在屏幕上显示触摸位置'),
-          value: showTouches,
-          onChanged: (value) async {
-            try {
-              final success = await onRunCommand([
-                'adb',
-                'shell',
-                'settings',
-                'put',
-                'system',
-                'show_touches',
-                value ? '1' : '0',
-              ]);
-              if (success) {
-                onShowTouchesChanged(value);
-                await SettingsManager.saveSettings(showTouches: value);
-              }
-            } catch (e) {
-              debugPrint('显示触摸点设置失败: $e');
-            }
-          },
-        ),
-        SwitchListTile(
-          title: const Text('启用H.265编码'),
-          subtitle: const Text('使用H.265视频编码可能提供更好的画质和性能'),
-          value: enableH265,
-          onChanged: (value) {
-            onEnableH265Changed(value);
-            SettingsManager.saveSettings(enableH265: value);
-          },
-        ),
-        SwitchListTile(
-          title: const Text('透射物理键盘'),
-          subtitle: const Text('使用UHID模式转发物理键盘输入'),
-          value: enablePhysicalKeyboard,
-          onChanged: (value) {
-            onEnablePhysicalKeyboardChanged(value);
-            SettingsManager.saveSettings(enablePhysicalKeyboard: value);
-          },
-        ),
-        SwitchListTile(
-          title: const Text('禁用音频投送'),
-          subtitle: const Text('不传输设备音频'),
-          value: disableAudio,
-          onChanged: (value) {
-            onDisableAudioChanged(value);
-            SettingsManager.saveSettings(disableAudio: value);
-          },
-        ),
-        SwitchListTile(
-          title: const Text('开启屏幕录制'),
-          subtitle: const Text('将投屏内容保存为视频文件'),
-          value: enableRecording,
-          onChanged: (value) {
-            onEnableRecordingChanged(value);
-            SettingsManager.saveSettings(enableRecording: value);
-          },
-        ),
-        // ADB进程清理设置
-        SwitchListTile(
-          title: const Text('自动清理ADB进程'),
-          subtitle: const Text('启动时及开启时清理本应用持有的 ADB 客户端进程'),
-          value: autoCleanAdbProcess,
-          onChanged: (value) {
-            onAutoCleanAdbProcessChanged(value);
-            SettingsManager.saveSettings(autoCleanAdbProcess: value);
-          },
-        ),
-        // 手动清理ADB进程按钮
-        ListTile(
-          title: const Text('立即清理ADB进程'),
-          subtitle: const Text('仅停止本应用持有的客户端，保留共享 ADB 服务'),
-          trailing: ElevatedButton.icon(
-            onPressed: onManualCleanAdbProcess,
-            icon: const Icon(Icons.cleaning_services),
-            label: const Text('清理'),
-          ),
-        ),
-      ],
-    );
-  }
+  Widget _number(
+    TextEditingController controller,
+    String label,
+    int max,
+    ValueChanged<String> onValid,
+  ) => TextFormField(
+    controller: controller,
+    keyboardType: TextInputType.number,
+    autovalidateMode: AutovalidateMode.onUserInteraction,
+    decoration: InputDecoration(labelText: label),
+    validator: (text) {
+      final value = int.tryParse(text?.trim() ?? '');
+      return value == null || value < 1 || value > max
+          ? '请输入 1–$max 的整数'
+          : null;
+    },
+    onChanged: (text) {
+      final value = int.tryParse(text.trim());
+      if (value != null && value >= 1 && value <= max) {
+        onValid(value.toString());
+      }
+    },
+  );
 
-  Widget _buildAboutSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('关于', style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '妙联 | 连接世界',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '“我们在乘着这温暖的上升气流离开这里。这是我们动身的时刻。我们是飞天蜘蛛，我们正在到世界上去结我们的网。”——《夏洛的网》',
-                  style: TextStyle(color: Colors.grey[600]),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Text('版本：', style: TextStyle(color: Colors.grey[600])),
-                    const Text('${AppConfig.appVersion}+${AppConfig.appBuild}'),
-                  ],
-                ),
-                const UpdateCheckTile(),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Text('开源协议：', style: TextStyle(color: Colors.grey[600])),
-                    const Text(AppConfig.appLicense),
-                  ],
-                ),
-              ],
+  Widget _switch(
+    String title,
+    String subtitle,
+    bool value,
+    ValueChanged<bool>? onChanged,
+  ) => Tooltip(
+    message: subtitle,
+    child: SwitchListTile.adaptive(
+      contentPadding: EdgeInsets.zero,
+      title: Text(title),
+      subtitle: onChanged == null ? Text(subtitle) : null,
+      value: value,
+      onChanged: onChanged,
+    ),
+  );
+
+  Future<void> _applyDevice(
+    BuildContext context,
+    List<String> command,
+    ValueChanged<bool> onSuccess,
+    bool value,
+  ) async {
+    try {
+      final success = await onRunCommand(command);
+      if (!context.mounted) return;
+      if (success) {
+        onSuccess(value);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('未能应用设置，请检查设备连接后重试'),
+            action: SnackBarAction(
+              label: '查看日志',
+              onPressed: () => showLogPanel(context),
             ),
           ),
+        );
+      }
+    } catch (error, stack) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              reportAppError(
+                error,
+                stackTrace: stack,
+                task: '设置',
+                summary: '应用设置失败，请查看日志',
+              ),
+            ),
+            action: SnackBarAction(
+              label: '查看日志',
+              onPressed: () => showLogPanel(context),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _appearance(BuildContext context) => WorkspaceSection(
+    title: '外观',
+    child: BlocBuilder<ThemeCubit, ThemeState>(
+      builder: (context, state) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final mode in [
+                (ThemeMode.system, '跟随系统', Icons.brightness_auto_outlined),
+                (ThemeMode.light, '浅色', Icons.light_mode_outlined),
+                (ThemeMode.dark, '深色', Icons.dark_mode_outlined),
+              ])
+                ChoiceChip(
+                  label: Text(mode.$2),
+                  avatar: Icon(mode.$3, size: 18),
+                  selected: state.themeMode == mode.$1,
+                  onSelected: (_) =>
+                      context.read<ThemeCubit>().setThemeMode(mode.$1),
+                ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Text('强调色', style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final color in [
+                (const Color(0xFF0ABAB5), '青绿'),
+                (Colors.blue, '蓝色'),
+                (Colors.purple, '紫色'),
+                (Colors.green, '绿色'),
+                (Colors.orange, '橙色'),
+                (Colors.red, '红色'),
+                (Colors.pink, '粉色'),
+                (Colors.teal, '深青'),
+              ])
+                Tooltip(
+                  message: color.$2,
+                  child: ChoiceChip(
+                    label: Text(color.$2),
+                    avatar: CircleAvatar(backgroundColor: color.$1, radius: 8),
+                    selected: state.seedColor.toARGB32() == color.$1.toARGB32(),
+                    onSelected: (_) =>
+                        context.read<ThemeCubit>().setSeedColor(color.$1),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => _customColor(context, state.seedColor),
+              icon: const Icon(Icons.palette_outlined, size: 18),
+              label: const Text('自定义强调色'),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Future<void> _customColor(BuildContext context, Color current) async {
+    var hex = current
+        .toARGB32()
+        .toRadixString(16)
+        .padLeft(8, '0')
+        .toUpperCase();
+    final form = GlobalKey<FormState>();
+    final result = await showDialog<Color>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('自定义强调色'),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            initialValue: hex,
+            decoration: const InputDecoration(
+              labelText: '十六进制颜色',
+              prefixText: '#',
+              helperText: '输入 6 位 RGB 或 8 位 ARGB',
+            ),
+            onChanged: (value) => hex = value.trim().replaceFirst('#', ''),
+            validator: (_) =>
+                RegExp(r'^(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$').hasMatch(hex)
+                ? null
+                : '请输入有效的颜色代码',
+          ),
         ),
-      ],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.pop(
+                  dialogContext,
+                  Color(int.parse(hex.length == 6 ? 'FF$hex' : hex, radix: 16)),
+                );
+              }
+            },
+            child: const Text('应用'),
+          ),
+        ],
+      ),
     );
+    if (context.mounted && result != null) {
+      await context.read<ThemeCubit>().setSeedColor(result);
+    }
   }
 }

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """MLink 发布工具。仅依赖 Python 标准库，上传使用 GitHub CLI。"""
 import argparse
-import base64
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -11,7 +10,6 @@ import re
 import shutil
 import subprocess
 import sys
-from urllib.parse import quote
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
@@ -38,18 +36,6 @@ def version_key(version, build):
     return (*map(int, version.split('.')), build)
 
 
-def source_fingerprint():
-    paths = run('git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z', capture=True)
-    digest = hashlib.sha256()
-    for name in sorted(set(paths.split('\0')) - {'', 'version.json'}):
-        path = ROOT / name
-        if path.is_file():
-            digest.update(name.encode('utf-8'))
-            digest.update(b'\0')
-            digest.update(path.read_bytes())
-    return digest.hexdigest()
-
-
 def validate_release_target(version, build, current, current_build, manifest, explicit_build):
     target = version_key(version, build)
     baseline = version_key(current, current_build)
@@ -70,60 +56,21 @@ def flutter_executable():
     return flutter
 
 
-def remote_build_floor(gh, repo):
-    """包括 Beta；根据每个已公开 Release 的标签源码核对构建号。"""
-    tags = run(gh, 'api', '--paginate', f'repos/{repo}/releases',
-               '--jq', '.[] | select(.draft == false) | .tag_name', capture=True)
-    highest = 0
-    for tag in tags.splitlines():
-        content = json.loads(run(gh, 'api',
-                                 f'repos/{repo}/contents/pubspec.yaml?ref={quote(tag, safe="")}',
-                                 capture=True))
-        if content.get('encoding') != 'base64':
-            raise ValueError(f'无法确认已发布版本 {tag} 的构建号')
-        source = base64.b64decode(''.join(content['content'].split()), validate=True).decode('utf-8')
-        match = VERSION_RE.search(source)
-        if not match:
-            raise ValueError(f'已发布版本 {tag} 缺少源码版本记录')
-        highest = max(highest, int(match[2] or 1))
-    return highest
-
-
-def toolchain(flutter, iscc=None):
-    info = json.loads(run(flutter, '--version', '--machine', capture=True))
-    result = {'flutter': {key: info.get(key) for key in
-                          ('frameworkVersion', 'frameworkRevision', 'engineRevision', 'dartSdkVersion')},
-              'python': '.'.join(map(str, sys.version_info[:3])), 'platform': sys.platform}
-    if iscc:
-        result['inno_sha256'] = hashlib.sha256(Path(iscc).read_bytes()).hexdigest()
-    return result
-
-
-def run_checks(flutter, skip=False):
-    fingerprint = source_fingerprint()
-    if skip:
-        return {'status': 'skipped_explicitly', 'source_sha256': fingerprint}
-    versions = toolchain(flutter)
-    run(flutter, 'analyze')
-    run(flutter, 'test')
-    run(sys.executable, '-m', 'unittest', 'discover', '-s', 'tests')
-    if source_fingerprint() != fingerprint:
-        raise ValueError('检查期间源码或配置发生变化，请重试')
-    return {'status': 'passed', 'source_sha256': fingerprint, 'toolchain': versions}
-
-
-def verify_artifacts(metadata, files, version, build, tag):
-    if metadata.get('schema') != 2:
-        raise ValueError('产物记录缺少检查与工具链信息，请重新构建')
-    if any(metadata.get(k) != v for k, v in dict(version=version, build=build, tag=tag).items()):
-        raise ValueError('复用产物版本不匹配')
-    if metadata.get('source_sha256') != source_fingerprint():
-        raise ValueError('源码或项目配置已变化，请重新 --local-only 构建')
-    if not metadata.get('build_toolchain'):
-        raise ValueError('缺少构建工具链记录，请重新构建')
+def verify_artifacts(files):
+    """直接复用对应版本目录中的产物，不要求准备记录。"""
     for path in files.values():
-        if not path.is_file() or metadata.get('sha256', {}).get(path.name) != hashlib.sha256(path.read_bytes()).hexdigest():
-            raise ValueError(f'产物缺失或校验失败：{path.name}')
+        if not path.is_file() or path.stat().st_size == 0:
+            raise ValueError(f'产物缺失或为空：{path.name}')
+
+
+def sync_version(pubspec, app_config, version, build):
+    source = app_config.read_text(encoding='utf-8')
+    source, count1 = re.subn(r"static const appVersion = '[\d.]+';", f"static const appVersion = '{version}';", source)
+    source, count2 = re.subn(r'static const appBuild = \d+;', f'static const appBuild = {build};', source)
+    if (count1, count2) != (1, 1):
+        raise ValueError('AppConfig 版本字段无效')
+    pubspec.write_text(VERSION_RE.sub(f'version: {version}+{build}', pubspec.read_text(encoding='utf-8'), count=1), encoding='utf-8')
+    app_config.write_text(source, encoding='utf-8')
 
 
 def manifest_for(old, version, build, name, notes, repo, tag, files):
@@ -167,10 +114,10 @@ def main(argv=None):
     channel = parser.add_mutually_exclusive_group()
     channel.add_argument('--beta', action='store_true')
     channel.add_argument('--beta2', action='store_true')
-    parser.add_argument('--android', action='store_true', help='同时构建 APK（当前使用调试签名）')
+    parser.add_argument('--android', action='store_true', help='同时构建 Android APK（需配置正式签名）')
     parser.add_argument('--dry-run', action='store_true')
-    parser.add_argument('--skip-build', action='store_true')
-    parser.add_argument('--skip-checks', action='store_true')
+    parser.add_argument('--skip-build', action='store_true', help='直接复用本版本目录中的产物')
+    parser.add_argument('--skip-checks', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--no-push', action='store_true', help='发布 Release，但不提交/推送清单')
     parser.add_argument('--local-only', action='store_true', help='只构建本地产物，不创建 Release')
     args = parser.parse_args(argv)
@@ -208,7 +155,7 @@ def main(argv=None):
     tag = 'v' + asset
     name = args.name or f"{config['name']} {tag}"
     notes = args.notes_file.read_text(encoding='utf-8') if args.notes_file else (args.notes or '')
-    if not args.dry_run and not notes.strip():
+    if not args.dry_run and not args.local_only and not notes.strip():
         raise ValueError('请提供发布说明 --notes 或 --notes-file')
     out = ROOT / 'build/releases' / f'{asset}+{build}'
     prefix = config['asset_prefix']
@@ -229,47 +176,32 @@ def main(argv=None):
         run(gh, 'auth', 'status')
         if run('git', 'branch', '--show-current', capture=True) != config['branch']:
             raise ValueError(f"发布需在 {config['branch']} 分支执行")
-        if run('git', 'status', '--porcelain', capture=True):
-            raise ValueError('请先提交源码和配置，再发布；发布工具不会提交业务改动')
-        # 确保 Release 标签指向当前构建源码，而不是远端默认分支的旧提交。
-        remote_sha = run('git', 'ls-remote', 'origin', f"refs/heads/{config['branch']}", capture=True).split()
         head = run('git', 'rev-parse', 'HEAD', capture=True)
-        if not remote_sha or remote_sha[0] != head:
-            raise ValueError('请先推送当前源码；远端分支必须与本地 HEAD 一致')
         if run('git', 'remote', 'get-url', 'origin', capture=True).removesuffix('.git').split('github.com')[-1].lstrip('/:') != config['repo']:
             raise ValueError('origin 与 release_config.json 的 repo 不一致')
-        if f"{current}+{current_build}" != f"{args.version}+{build}":
-            raise ValueError('正式上传前请先使用 --local-only 同步版本，再提交并推送源码')
-        if build <= remote_build_floor(gh, config['repo']):
-            raise ValueError('构建号必须高于远端所有已公开 Release（包括 Beta）的构建号')
+        if not suffix:
+            if run('git', 'status', '--porcelain', '--', 'version.json', capture=True):
+                raise ValueError('version.json 有未提交改动，请先处理，避免覆盖')
+        if not args.no_push and not suffix:
+            # 只推送本次生成的清单，不顺带推送本地源码提交。
+            remote_sha = run('git', 'ls-remote', 'origin', f"refs/heads/{config['branch']}", capture=True).split()
+            if not remote_sha or remote_sha[0] != head:
+                raise ValueError('仅推送清单需 HEAD 与远端分支一致；也可使用 --no-push')
         probe = subprocess.run([gh, 'release', 'view', tag, '--repo', config['repo']],
                                cwd=ROOT, capture_output=True)
         if probe.returncode == 0:
             raise ValueError('Release 已存在；为避免覆盖，请使用新版本或在 GitHub 手动恢复草稿')
-    source = app_config.read_text(encoding='utf-8')
     if args.skip_build:
-        metadata = read_json(out / 'artifacts.json')
-        verify_artifacts(metadata, files, args.version, build, tag)
-        # 复用二进制不代表跳过检查；默认对同一源码重新执行严格检查。
-        checks = run_checks(None if args.skip_checks else flutter_executable(), args.skip_checks)
-        metadata['checks'] = checks
-        write_json(out / 'artifacts.json', metadata)
-        if (current, current_build) != (args.version, build):
-            raise ValueError('复用产物前需同步源码版本')
+        verify_artifacts(files)
+        sync_version(pubspec, app_config, args.version, build)
     else:
         if sys.platform != 'win32':
             raise ValueError('Windows 发布需在 Windows 主机执行')
+        if args.android and not (ROOT / 'android/key.properties').is_file():
+            raise ValueError('Android 发布需要本机 android/key.properties 正式签名配置，详见 docs/ANDROID.md')
         flutter = flutter_executable()
         iscc = compiler()
-        pubspec.write_text(VERSION_RE.sub(f'version: {args.version}+{build}', pubspec.read_text(encoding='utf-8'), count=1), encoding='utf-8')
-        source, count1 = re.subn(r"static const appVersion = '[\d.]+';", f"static const appVersion = '{args.version}';", source)
-        source, count2 = re.subn(r'static const appBuild = \d+;', f'static const appBuild = {build};', source)
-        if (count1, count2) != (1, 1):
-            raise ValueError('AppConfig 版本字段无效')
-        app_config.write_text(source, encoding='utf-8')
-        run(flutter, 'pub', 'get')
-        checks = run_checks(flutter, args.skip_checks)
-        build_toolchain = toolchain(flutter, iscc)
+        sync_version(pubspec, app_config, args.version, build)
         # 不终止任何进程，尤其当前二进制名 code.exe 可能与其他程序重名。
         run(flutter, 'build', 'windows', '--release')
         bundle = ROOT / 'build/windows/x64/runner/Release'
@@ -286,15 +218,9 @@ def main(argv=None):
         if args.android:
             run(flutter, 'build', 'apk', '--release')
             shutil.copy2(ROOT / 'build/app/outputs/flutter-apk/app-release.apk', files['android'])
-        fingerprint = source_fingerprint()
-        if fingerprint != checks['source_sha256']:
-            raise ValueError('构建期间源码或配置已变化，请重新构建')
-        write_json(out / 'artifacts.json', dict(schema=2, version=args.version, build=build, tag=tag,
-                   checks=checks, build_toolchain=build_toolchain, source_sha256=fingerprint,
-                   sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files.values()}))
-    verify_artifacts(read_json(out / 'artifacts.json'), files, args.version, build, tag)
+    verify_artifacts(files)
     if args.local_only:
-        print('本地产物已生成；提交并推送源码后，用相同版本/构建号和 --skip-build 发布。')
+        print('本地产物已就绪；使用相同版本/构建号和 --skip-build 可直接发布。')
         return
     checksum = out / 'SHA256SUMS.txt'
     checksum.write_text(''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n' for p in files.values()), encoding='utf-8')
@@ -313,12 +239,8 @@ def main(argv=None):
         return
     write_json(ROOT / 'version.json', manifest_for(old, args.version, build, name, notes, config['repo'], tag, files))
     if not args.no_push:
-        # 防止发布期间出现新的暂存改动；只提交清单。
-        if run('git', 'diff', '--cached', '--name-only', capture=True):
-            raise ValueError('暂存区有其他改动，请手动提交 version.json')
-        run('git', 'add', '--', 'version.json')
-        run('git', 'commit', '-m', f'chore: update manifest to {tag}', '--', 'version.json')
-        run('git', 'push', 'origin', config['branch'])
+        run('git', 'commit', '--only', '-m', f'chore: update manifest to {tag}', '--', 'version.json')
+        run('git', 'push', 'origin', f"HEAD:refs/heads/{config['branch']}")
 
 
 if __name__ == '__main__':

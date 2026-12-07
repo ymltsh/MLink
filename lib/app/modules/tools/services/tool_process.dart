@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'tool_environment.dart';
 import 'tool_cancellation.dart';
+import 'android_tool_process.dart';
 
 /// 只记录本应用实际持有的 ADB 客户端句柄，不推断共享 ADB 服务归属。
 class OwnedAdbProcesses {
@@ -11,8 +12,10 @@ class OwnedAdbProcesses {
 
   void track(Process process) {
     _processes.add(process);
-    process.exitCode.then((_) => _processes.remove(process),
-        onError: (Object _) => _processes.remove(process));
+    process.exitCode.then(
+      (_) => _processes.remove(process),
+      onError: (Object _) => _processes.remove(process),
+    );
   }
 
   int clean() {
@@ -37,8 +40,13 @@ Future<ProcessResult> runToolExecutable(
   bool checkExitCode = true,
 }) async {
   cancellation?.check();
-  final process = await startToolWithin(executable, arguments,
-      start: start, cancellation: cancellation, timeout: timeout);
+  final process = await startToolWithin(
+    executable,
+    arguments,
+    start: start,
+    cancellation: cancellation,
+    timeout: timeout,
+  );
   final out = <int>[];
   final err = <int>[];
   final limit = 16 * 1024 * 1024;
@@ -56,18 +64,24 @@ Future<ProcessResult> runToolExecutable(
   void collect(Stream<List<int>> stream, List<int> buffer) {
     final done = Completer<void>();
     streamDone.add(done);
-    subscriptions.add(stream.listen((chunk) {
-      if (buffer.length + chunk.length > limit) {
-        fail(StateError('命令输出超过 16 MiB 限制'));
-      } else {
-        buffer.addAll(chunk);
-      }
-    }, onError: (Object error, StackTrace stack) {
-      fail(error, stack);
-      if (!done.isCompleted) done.complete();
-    }, onDone: () {
-      if (!done.isCompleted) done.complete();
-    }));
+    subscriptions.add(
+      stream.listen(
+        (chunk) {
+          if (buffer.length + chunk.length > limit) {
+            fail(StateError('命令输出超过 16 MiB 限制'));
+          } else {
+            buffer.addAll(chunk);
+          }
+        },
+        onError: (Object error, StackTrace stack) {
+          fail(error, stack);
+          if (!done.isCompleted) done.complete();
+        },
+        onDone: () {
+          if (!done.isCompleted) done.complete();
+        },
+      ),
+    );
   }
 
   collect(process.stdout, out);
@@ -83,13 +97,18 @@ Future<ProcessResult> runToolExecutable(
       if (completion.isCompleted) return;
       cancellation?.check();
       final result = ProcessResult(
-          process.pid,
-          code,
-          stdoutEncoding?.decode(out) ?? out,
-          stderrEncoding?.decode(err) ?? err);
+        process.pid,
+        code,
+        stdoutEncoding?.decode(out) ?? out,
+        stderrEncoding?.decode(err) ?? err,
+      );
       if (checkExitCode && code != 0) {
         throw ProcessException(
-            executable, const [], '命令失败（退出码 $code）：${result.stderr}', code);
+          executable,
+          const [],
+          '命令失败（退出码 $code）\n标准输出：${result.stdout}\n标准错误：${result.stderr}',
+          code,
+        );
       }
       completion.complete(result);
     } catch (error, stack) {
@@ -134,16 +153,20 @@ Future<Process> startToolWithin(
   cancellation?.add(cancel);
   try {
     final pending = Future<Process>.sync(
-        () => (start ?? startToolProcess)(executable, arguments));
-    pending.then((process) {
-      if (ready.isCompleted) {
-        process.kill();
-      } else {
-        ready.complete(process);
-      }
-    }, onError: (Object error, StackTrace stack) {
-      if (!ready.isCompleted) ready.completeError(error, stack);
-    });
+      () => (start ?? startToolProcess)(executable, arguments),
+    );
+    pending.then(
+      (process) {
+        if (ready.isCompleted) {
+          process.kill();
+        } else {
+          ready.complete(process);
+        }
+      },
+      onError: (Object error, StackTrace stack) {
+        if (!ready.isCompleted) ready.completeError(error, stack);
+      },
+    );
     return await ready.future;
   } finally {
     timer.cancel();
@@ -152,23 +175,39 @@ Future<Process> startToolWithin(
 }
 
 Future<ProcessResult> runToolProcess(
-        String executable, List<String> arguments) =>
-    runToolExecutable(executable, arguments);
+  String executable,
+  List<String> arguments,
+) => runToolExecutable(executable, arguments);
 
 Future<Process> startToolProcess(
-    String executable, List<String> arguments) async {
+  String executable,
+  List<String> arguments,
+) async {
+  if (Platform.isAndroid && (executable == 'adb' || executable == 'scrcpy')) {
+    final process = await AndroidToolProcess.start(executable, arguments);
+    if (executable == 'adb') ownedAdbProcesses.track(process);
+    return process;
+  }
   final environment = ToolEnvironment.instance;
   final lease = await environment.acquireLease();
   try {
     final process = await Process.start(
-        environment.executableIn(lease?.directory, executable), arguments,
-        environment: environment.environmentIn(lease?.directory));
+      environment.executableIn(lease?.directory, executable),
+      arguments,
+      environment: environment.environmentIn(lease?.directory),
+    );
     if (executable == 'adb') ownedAdbProcesses.track(process);
     if (lease != null) {
-      unawaited(process.exitCode
-          .then<void>((_) => lease.release(),
-              onError: (Object _) => lease.release())
-          .catchError((Object _) {/* 保留缓存供下次回收，不影响命令结果。 */}));
+      unawaited(
+        process.exitCode
+            .then<void>(
+              (_) => lease.release(),
+              onError: (Object _) => lease.release(),
+            )
+            .catchError((Object _) {
+              /* 保留缓存供下次回收，不影响命令结果。 */
+            }),
+      );
     }
     return process;
   } catch (_) {

@@ -30,6 +30,7 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+/work/
 
 # Symbolication related
 app.*.symbols
@@ -53,3 +54,6 @@ __pycache__/
 android/key.properties
 *.jks
 *.keystore
+# Generated SDK tools and notices (prepared by tools/build_app_catalog.py).
+/assets/generated/*
+!/assets/generated/.gitkeep

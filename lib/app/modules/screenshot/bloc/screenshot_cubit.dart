@@ -1,3 +1,4 @@
+import 'package:adb_tool/utils/app_output.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -31,33 +32,49 @@ class ScreenshotCubit extends Cubit<ScreenshotState> {
       _historyGeneration++;
       final history = await _service.loadHistory();
       if (!_alive) return;
-      emit(state.copyWith(
+      emit(
+        state.copyWith(
           latestScreenshot: file,
           history: history,
           isCapturing: false,
           continuousCaptureCount: state.isContinuousCapturing
               ? state.continuousCaptureCount + 1
-              : 0));
-    } catch (error) {
+              : 0,
+        ),
+      );
+    } catch (error, stack) {
       if (!_alive) return;
       _timer?.cancel();
-      emit(state.copyWith(
+      emit(
+        state.copyWith(
           isCapturing: false,
           isContinuousCapturing: false,
-          errorMessage: '截图失败：$error'));
+          errorMessage: reportAppError(
+            error,
+            stackTrace: stack,
+            task: '截图',
+            summary: '截图失败，请检查连接后重试',
+          ),
+        ),
+      );
     }
   }
 
   void startContinuousCapture(String serial) {
     if (!_alive || state.isContinuousCapturing) return;
-    emit(state.copyWith(
+    emit(
+      state.copyWith(
         isContinuousCapturing: true,
         continuousCaptureCount: 0,
-        errorMessage: null));
-    _timer =
-        Timer.periodic(Duration(seconds: state.continuousCaptureInterval), (_) {
-      if (_alive && state.isContinuousCapturing) unawaited(capture(serial));
-    });
+        errorMessage: null,
+      ),
+    );
+    _timer = Timer.periodic(
+      Duration(seconds: state.continuousCaptureInterval),
+      (_) {
+        if (_alive && state.isContinuousCapturing) unawaited(capture(serial));
+      },
+    );
     unawaited(capture(serial));
   }
 
@@ -84,9 +101,18 @@ class ScreenshotCubit extends Cubit<ScreenshotState> {
       if (_alive && generation == _historyGeneration) {
         emit(state.copyWith(history: history));
       }
-    } catch (error) {
+    } catch (error, stack) {
       if (_alive && generation == _historyGeneration) {
-        emit(state.copyWith(errorMessage: '读取截图记录失败：$error'));
+        emit(
+          state.copyWith(
+            errorMessage: reportAppError(
+              error,
+              stackTrace: stack,
+              task: '截图',
+              summary: '读取截图记录失败，请重试',
+            ),
+          ),
+        );
       }
     }
   }
@@ -95,8 +121,19 @@ class ScreenshotCubit extends Cubit<ScreenshotState> {
     if (!_alive) return;
     try {
       await _service.openImage(file.path);
-    } catch (error) {
-      if (_alive) emit(state.copyWith(errorMessage: '打开截图失败：$error'));
+    } catch (error, stack) {
+      if (_alive) {
+        emit(
+          state.copyWith(
+            errorMessage: reportAppError(
+              error,
+              stackTrace: stack,
+              task: '截图',
+              summary: '打开截图失败，请重试',
+            ),
+          ),
+        );
+      }
     }
   }
 

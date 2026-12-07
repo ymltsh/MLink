@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../../tools/services/local_file_access.dart';
 import '../../tools/services/device_session.dart';
 import '../../tools/services/tool_cancellation.dart';
 import '../../tools/services/tool_process.dart';
@@ -35,10 +36,15 @@ class ScreenshotService {
     final localPath = p.join(dir.path, localName);
 
     _cancellation.check();
-    final command =
-        DeviceSession(serial).bind(['adb', 'exec-out', 'screencap', '-p']);
-    final result = await runToolExecutable(command.first, command.sublist(1),
-        stdoutEncoding: null, cancellation: _cancellation);
+    final command = DeviceSession(
+      serial,
+    ).bind(['adb', 'exec-out', 'screencap', '-p']);
+    final result = await runToolExecutable(
+      command.first,
+      command.sublist(1),
+      stdoutEncoding: null,
+      cancellation: _cancellation,
+    );
     _cancellation.check();
     final bytes = result.stdout as List<int>;
     if (bytes.isEmpty) throw StateError('设备未返回截图数据');
@@ -61,7 +67,9 @@ class ScreenshotService {
 
   /// Open image with platform default viewer.
   Future<void> openImage(String path) async {
-    if (Platform.isWindows) {
+    if (Platform.isAndroid) {
+      await LocalFileAccess.open(path);
+    } else if (Platform.isWindows) {
       await Process.run('explorer', [path]);
     } else if (Platform.isMacOS) {
       await Process.run('open', [path]);
