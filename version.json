@@ -1,17 +1,30 @@
 {
   "latest": {
-    "version": "1.0.1",
-    "build": 2,
-    "name": "妙联 v1.0.1",
-    "date": "2026-10-15",
-    "notes": "## 妙联 1.0.1\n\n本次更新重点修复设备操作和文件传输可靠性，并补齐 Windows 更新发布流程。\n\n- 修复文件上传/下载无法正常结束、尾部输出丢失和取消后残留任务；加强特殊文件名处理。\n- 所有设备操作绑定选中设备，切换时取消旧读取，避免过期信息和包名结果覆盖；监控失败明确报错。\n- 改善扫描取消、截图生命周期、投屏停止/重启及默认画质设置，修复关闭屏幕和禁用音频选项未生效。\n- 首次运行自动补全私有 ADB / scrcpy，官方摘要校验、离线缓存和更新失败回退；不修改系统 PATH。\n- 新增用户主动检查更新、Windows 安装程序和便携包、产物 SHA256 校验与完整回归检查。\n- 文档、应用品牌与 MIT 许可证统一。\n\n### 下载\n\nWindows x64 用户可选择安装程序，或解压便携 ZIP 后启动 code.exe；便携版请保留完整目录。\n安装包不内嵌 ADB / scrcpy，首次启动需要网络补全；官方校验信息必须可达。\n\n### 验证与限制\n\n静态分析、Flutter 和 Python 回归检查通过；scrcpy v5.0.1 真实下载、摘要校验、版本执行与离线恢复检查通过。file_picker 6.x 仍有桌面插件声明提示。\n本次未完成真实 Android 设备兼容性验收；macOS/Linux 为实验性支持，Android 调试 APK 不作为正式发行物。\n",
+    "version": "1.0.2",
+    "build": 3,
+    "name": "妙联 v1.0.2",
+    "date": "2026-12-08",
+    "notes": "## 妙联 1.0.2\n\n本次更新新增 Android 控制端，统一桌面界面，升级应用管理，并改善设备发现和故障处理。\n\n- 统一导航、配色、卡片、筛选和弹窗风格，精简说明文字；设备选择移至设置上方，日志面板位于右侧。\n- 更新项目 Logo，统一 Android、Windows、安装程序与应用内品牌图标。\n- Windows 局域网扫描自动读取物理网卡和实际网段，忽略 Clash TUN 等虚拟接口，通过 ADB 握手确认设备，修复整段地址误报。\n- 离线设备新增“尝试重连”，按目标设备重连并自动刷新状态，操作期间防止重复请求。\n- 应用管理显示名称、图标、版本，支持搜索筛选、启动/停止、禁用/恢复、卸载、清除数据和提取安装包；单应用投屏整合到应用菜单，进程列表复用应用图标。\n- 设备控制新增普通重启、Fastboot、Recovery 和热重启菜单；文件管理支持文件及文件夹权限设置。\n- 页面仅显示简短错误提示，详细异常和命令输出集中显示在日志面板。\n- 新增 Android 手机控制端，通过无线 ADB 配对、传统 TCP ADB 或 USB OTG 连接其他 Android 设备，管理应用、文件、截图与设备操作。\n- Android 提供原生投屏页面，支持触控、导航键、文字粘贴、音频与录制；可选择系统目录保存下载和提取的安装包，并在“本机文件”中打开或分享。\n\n### 下载与使用\n\nWindows x64 可选择安装程序或完整便携 ZIP；便携版解压后运行 `code.exe`。首次运行会补全并校验私有 ADB / scrcpy 环境。\n\nAndroid 7.0 及以上可安装 APK。无线调试先使用配对端口配对，再使用连接端口连接；USB 连接需要控制端支持 OTG，并在两端完成相应授权。若旧调试包与新版冲突，请先备份本机文件，再卸载旧包后安装。\n\n清除数据、卸载、修改权限和重启前请核对目标设备与应用。热重启及部分高级操作需要设备 Root 权限。\n\n### 已知限制\n\n- 应用名称和图标首次读取需要传输 APK；缺少可解析栅格图标时显示默认图标。\n- 部分 Android 共享存储不支持修改 Unix 权限，应用会核对实际结果并提示失败。\n- 单应用投屏、音频与摄像头来源需要目标系统与硬件支持；macOS/Linux 不属于本次正式发布范围。\n",
     "urls": {
-      "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.1/mlink-setup-1.0.1.exe",
-      "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.1/mlink-windows-1.0.1.zip"
+      "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.2/mlink-setup-1.0.2.exe",
+      "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.2/mlink-windows-1.0.2.zip",
+      "android": "https://github.com/ymltsh/MLink/releases/download/v1.0.2/mlink-1.0.2.apk"
     },
-    "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.1"
+    "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.2"
   },
   "history": [
+    {
+      "version": "1.0.1",
+      "build": 2,
+      "name": "妙联 v1.0.1",
+      "date": "2026-10-15",
+      "notes": "## 妙联 1.0.1\n\n本次更新重点修复设备操作和文件传输可靠性，并补齐 Windows 更新发布流程。\n\n- 修复文件上传/下载无法正常结束、尾部输出丢失和取消后残留任务；加强特殊文件名处理。\n- 所有设备操作绑定选中设备，切换时取消旧读取，避免过期信息和包名结果覆盖；监控失败明确报错。\n- 改善扫描取消、截图生命周期、投屏停止/重启及默认画质设置，修复关闭屏幕和禁用音频选项未生效。\n- 首次运行自动补全私有 ADB / scrcpy，官方摘要校验、离线缓存和更新失败回退；不修改系统 PATH。\n- 新增用户主动检查更新、Windows 安装程序和便携包、产物 SHA256 校验与完整回归检查。\n- 文档、应用品牌与 MIT 许可证统一。\n\n### 下载\n\nWindows x64 用户可选择安装程序，或解压便携 ZIP 后启动 code.exe；便携版请保留完整目录。\n安装包不内嵌 ADB / scrcpy，首次启动需要网络补全；官方校验信息必须可达。\n\n### 验证与限制\n\n静态分析、Flutter 和 Python 回归检查通过；scrcpy v5.0.1 真实下载、摘要校验、版本执行与离线恢复检查通过。file_picker 6.x 仍有桌面插件声明提示。\n本次未完成真实 Android 设备兼容性验收；macOS/Linux 为实验性支持，Android 调试 APK 不作为正式发行物。\n",
+      "urls": {
+        "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.1/mlink-setup-1.0.1.exe",
+        "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.1/mlink-windows-1.0.1.zip"
+      },
+      "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.1"
+    },
     {
       "version": "1.0.0",
       "build": 1,
