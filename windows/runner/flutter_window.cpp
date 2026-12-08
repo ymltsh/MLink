@@ -27,6 +27,24 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  window_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "mlink/window_guard",
+      &flutter::StandardMethodCodec::GetInstance());
+  window_channel_->SetMethodCallHandler([this](
+      const flutter::MethodCall<flutter::EncodableValue>& call,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+    if (call.method_name() == "setFlashingBusy") {
+      const auto* busy = std::get_if<bool>(call.arguments());
+      flash_busy_ = busy && *busy;
+      result->Success();
+    } else if (call.method_name() == "closeConfirmed") {
+      close_allowed_ = true;
+      PostMessage(GetHandle(), WM_CLOSE, 0, 0);
+      result->Success();
+    } else {
+      result->NotImplemented();
+    }
+  });
   network_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(), "mlink/network_interfaces",
       &flutter::StandardMethodCodec::GetInstance());
@@ -61,6 +79,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  window_channel_ = nullptr;
   network_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -73,6 +92,10 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_CLOSE && flash_busy_ && !close_allowed_ && window_channel_) {
+    window_channel_->InvokeMethod("requestClose", nullptr);
+    return 0;
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

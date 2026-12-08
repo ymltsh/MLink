@@ -292,41 +292,52 @@ class _AppManagementPageState extends State<AppManagementPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-        child: WorkspaceTabs(
-          labels: const ['应用列表', '进程与内存', '高级命令'],
-          selected: _workspaceTab,
-          onSelected: _selectTab,
-        ),
-      ),
-      Expanded(
-        child: _workspaceTab == 0
-            ? AppCatalogPanel(
-                key: ValueKey(widget.session.serial),
-                session: widget.session,
-                onInstall: _showInstaller,
-                controller: _catalog,
-                onMirrorApp: widget.onMirrorApp,
-                mirrorActive: widget.mirrorActive,
-              )
-            : ListView(
-                padding: const EdgeInsets.all(24),
-                children: [
-                  if (_workspaceTab == 1) ...[
-                    _buildDeviceStatusMonitor(context),
-                    const SizedBox(height: 20),
-                    _buildProcessManagement(),
-                  ],
-                  if (_workspaceTab == 2)
-                    WorkspaceSection(title: '高级命令', child: _buildCommandLine()),
-                ],
-              ),
-      ),
-    ],
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final compact = constraints.maxWidth < 680;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: compact
+                ? const EdgeInsets.fromLTRB(12, 4, 12, 0)
+                : const EdgeInsets.fromLTRB(24, 12, 24, 0),
+            child: WorkspaceTabs(
+              compact: compact,
+              labels: const ['应用列表', '进程与内存', '高级命令'],
+              selected: _workspaceTab,
+              onSelected: _selectTab,
+            ),
+          ),
+          Expanded(
+            child: _workspaceTab == 0
+                ? AppCatalogPanel(
+                    key: ValueKey(widget.session.serial),
+                    session: widget.session,
+                    onInstall: _showInstaller,
+                    controller: _catalog,
+                    onMirrorApp: widget.onMirrorApp,
+                    mirrorActive: widget.mirrorActive,
+                  )
+                : ListView(
+                    padding: EdgeInsets.all(compact ? 12 : 24),
+                    children: [
+                      if (_workspaceTab == 1) ...[
+                        _buildDeviceStatusMonitor(context),
+                        const SizedBox(height: 20),
+                        _buildProcessManagement(),
+                      ],
+                      if (_workspaceTab == 2)
+                        WorkspaceSection(
+                          title: '高级命令',
+                          child: _buildCommandLine(),
+                        ),
+                    ],
+                  ),
+          ),
+        ],
+      );
+    },
   );
 
   Future<void> _showInstaller() async {

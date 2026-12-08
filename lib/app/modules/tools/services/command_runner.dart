@@ -20,8 +20,9 @@ class CommandRunner {
     ToolCancellation? cancellation,
     Duration timeout = const Duration(seconds: 30),
   }) async {
-    if (command.isEmpty || !['adb', 'scrcpy'].contains(command.first)) {
-      throw ArgumentError('只支持 ADB / scrcpy 命令');
+    if (command.isEmpty ||
+        !['adb', 'scrcpy', 'fastboot'].contains(command.first)) {
+      throw ArgumentError('只支持 ADB / Fastboot / scrcpy 命令');
     }
     cancellation?.check();
     final arguments = List<String>.of(command.skip(1));

@@ -83,16 +83,58 @@ class WorkspaceTabs extends StatelessWidget {
   final int selected;
   final ValueChanged<int> onSelected;
   final String keyPrefix;
+  final bool compact;
   const WorkspaceTabs({
     super.key,
     required this.labels,
     required this.selected,
     required this.onSelected,
     this.keyPrefix = 'workspace-tab',
+    this.compact = false,
   });
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    if (compact) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: PopupMenuButton<int>(
+          tooltip: '切换功能',
+          initialValue: selected,
+          onSelected: onSelected,
+          itemBuilder: (_) => [
+            for (final entry in labels.asMap().entries)
+              CheckedPopupMenuItem<int>(
+                key: ValueKey('$keyPrefix-${entry.key}'),
+                value: entry.key,
+                checked: entry.key == selected,
+                child: Text(entry.value),
+              ),
+          ],
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainer,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  labels[selected],
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelLarge?.copyWith(color: colors.primary),
+                ),
+                const SizedBox(width: 8),
+                Icon(Icons.expand_more, size: 18, color: colors.primary),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Align(
       alignment: Alignment.centerLeft,
       child: DecoratedBox(

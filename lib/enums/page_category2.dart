@@ -7,6 +7,7 @@ enum PageCategory {
   deviceOperations, // 设备操作
   superScreenshot, // 超级截屏
   fileManager, // 文件管理
+  flashing,
   settings,
 }
 
@@ -25,6 +26,8 @@ extension PageCategoryExtension on PageCategory {
         return '截图';
       case PageCategory.fileManager:
         return '文件';
+      case PageCategory.flashing:
+        return '刷机';
       case PageCategory.settings:
         return '设置';
     }
@@ -37,6 +40,7 @@ extension PageCategoryExtension on PageCategory {
     PageCategory.deviceOperations => '导航按键、音量与常用设备控制',
     PageCategory.superScreenshot => '捕获设备画面，查看截图与历史记录',
     PageCategory.fileManager => '浏览设备存储，上传和下载文件',
+    PageCategory.flashing => 'Fastboot、Recovery Sideload 与设备命令行',
     PageCategory.settings => '管理外观、默认行为与运行环境',
   };
 
@@ -54,6 +58,8 @@ extension PageCategoryExtension on PageCategory {
         return Icons.screenshot_monitor;
       case PageCategory.fileManager:
         return Icons.folder;
+      case PageCategory.flashing:
+        return Icons.system_update_alt;
       case PageCategory.settings:
         return Icons.settings;
     }

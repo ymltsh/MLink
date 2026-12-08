@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'app/modules/tools/services/local_file_access.dart';
@@ -24,6 +25,8 @@ import 'pages/file_manager_page.dart';
 import 'pages/screenshot_page.dart';
 import 'package:adb_tool/utils/app_output.dart';
 import 'pages/device_operations_page.dart'; // 添加设备操作页面的导入
+import 'pages/flashing_page.dart';
+import 'app/modules/flashing/bloc/flashing_cubit.dart';
 import 'utils/settings_manager.dart'; // 添加这一行
 import 'package:adb_tool/app/theme/app_theme.dart';
 import 'package:adb_tool/app/modules/settings/bloc/theme_cubit.dart';
@@ -95,6 +98,12 @@ class _AdbHomePageState extends State<AdbHomePage> {
   late final DeviceConnectionCubit _devices;
   StreamSubscription<DeviceConnectionState>? _deviceSubscription;
   late final MirrorSession _mirror;
+  late final FlashingCubit _flashing;
+  StreamSubscription<FlashingState>? _flashingSubscription;
+  bool _flashRunning = false;
+  String _flashLabel = '';
+  static const _windowGuard = MethodChannel('mlink/window_guard');
+  bool _exitPrompt = false;
   String? _mirrorDevice;
   final scanRangeController = TextEditingController();
   final scanPortController = TextEditingController(text: '5555');
@@ -148,6 +157,32 @@ class _AdbHomePageState extends State<AdbHomePage> {
         widget.mirror ??
         MirrorSession(onLog: (line) => appendAppOutput(line, task: '投屏'));
     _mirror.addListener(_onMirrorChanged);
+    _flashing = FlashingCubit();
+    if (Platform.isWindows) {
+      _windowGuard.setMethodCallHandler((call) async {
+        if (call.method == 'requestClose' &&
+            await _confirmFlashExit() &&
+            mounted) {
+          await _windowGuard.invokeMethod<void>('closeConfirmed');
+        }
+      });
+    }
+    _flashingSubscription = _flashing.stream.listen((state) {
+      if (mounted &&
+          (_flashRunning != state.running || _flashLabel != state.label)) {
+        setState(() {
+          _flashRunning = state.running;
+          _flashLabel = state.label;
+        });
+        if (Platform.isWindows) {
+          unawaited(
+            _windowGuard
+                .invokeMethod<void>('setFlashingBusy', state.running)
+                .catchError((Object _) {}),
+          );
+        }
+      }
+    });
     _initializeDevicePage();
   }
 
@@ -210,8 +245,11 @@ class _AdbHomePageState extends State<AdbHomePage> {
 
   @override
   void dispose() {
+    if (Platform.isWindows) _windowGuard.setMethodCallHandler(null);
     _mirrorDraft.dispose();
     _lifetime.cancel();
+    unawaited(_flashingSubscription?.cancel());
+    unawaited(_flashing.close());
     unawaited(_deviceSubscription?.cancel());
     if (widget.devices == null) unawaited(_devices.close());
     _mirror.removeListener(_onMirrorChanged);
@@ -438,34 +476,79 @@ class _AdbHomePageState extends State<AdbHomePage> {
     }
   }
 
+  Future<bool> _confirmFlashExit() async {
+    if (_exitPrompt) return false;
+    if (!_flashRunning) return true;
+    _exitPrompt = true;
+    try {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('刷机任务仍在运行'),
+          content: const Text(
+            '退出会停止当前客户端，不能撤销已执行的命令。刷写或安装期间中断可能导致设备无法启动。是否停止任务并退出？',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('继续等待'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('停止并退出'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || accepted != true) return false;
+      _flashing.stop();
+      await _flashing.waitForIdle();
+      return true;
+    } finally {
+      _exitPrompt = false;
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => WorkspaceShell(
-    selected: _selectedCategory,
-    onNavigate: (page) => setState(() {
-      _selectedCategory = page;
-      _taskError = false;
-      _taskMessage = null;
-    }),
-    devices: _devices.state,
-    onSelectDevice: (serial) => unawaited(_devices.select(serial)),
-    onRefresh: () => unawaited(_devices.refresh()),
-    mirrorActive: _mirror.isActive,
-    mirrorStopping: _mirror.isStopping,
-    mirrorDevice: _mirrorDevice,
-    onStopMirror: () => unawaited(_stopMirror()),
-    taskMessage: _devices.state.error ?? _taskMessage,
-    taskError: _devices.state.error != null || _taskError,
-    taskBusy:
-        _runningCommands > 0 ||
-        _devices.state.scanning ||
-        _devices.state.querying,
-    child: _buildContent(),
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_flashRunning,
+    onPopInvokedWithResult: (didPop, result) async {
+      if (!didPop && _flashRunning && await _confirmFlashExit() && mounted) {
+        await SystemNavigator.pop();
+      }
+    },
+    child: WorkspaceShell(
+      selected: _selectedCategory,
+      onNavigate: (page) => setState(() {
+        _selectedCategory = page;
+        _taskError = false;
+        _taskMessage = null;
+      }),
+      devices: _devices.state,
+      onSelectDevice: (serial) => unawaited(_devices.select(serial)),
+      onRefresh: () => unawaited(_devices.refresh()),
+      mirrorActive: _mirror.isActive,
+      mirrorStopping: _mirror.isStopping,
+      mirrorDevice: _mirrorDevice,
+      onStopMirror: () => unawaited(_stopMirror()),
+      taskMessage: _flashRunning
+          ? '刷机：$_flashLabel'
+          : _devices.state.error ?? _taskMessage,
+      taskError: !_flashRunning && (_devices.state.error != null || _taskError),
+      taskBusy:
+          _flashRunning ||
+          _runningCommands > 0 ||
+          _devices.state.scanning ||
+          _devices.state.querying,
+      child: _buildContent(),
+    ),
   );
 
   Widget _buildContent() {
     final pageDevice = selectedDevice;
     final needsDevice =
         _selectedCategory != page_category.PageCategory.deviceConnection &&
+        _selectedCategory != page_category.PageCategory.flashing &&
         _selectedCategory != page_category.PageCategory.settings;
     if (needsDevice &&
         selectedDevice == null &&
@@ -490,6 +573,8 @@ class _AdbHomePageState extends State<AdbHomePage> {
       );
     }
     switch (_selectedCategory) {
+      case page_category.PageCategory.flashing:
+        return FlashingPage(controller: _flashing);
       case page_category.PageCategory.deviceConnection:
         return DeviceConnectionPage(
           networks: _devices.state.networks,

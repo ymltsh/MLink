@@ -1,6 +1,6 @@
 name: adb_tool
 description: 妙联（MLink）ADB / scrcpy 屏幕互联桌面工具
-version: 1.0.4+5
+version: 1.0.5+6
 environment:
   sdk: ">=3.8.0 <4.0.0"
   flutter: ">=3.32.0"

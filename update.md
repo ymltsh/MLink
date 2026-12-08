@@ -26,6 +26,7 @@
 - `release_config.json` 固定 repo、main 分支、品牌、产物前缀与现有 `code.exe` 名称。
 - 构建前手动关闭本应用；工具不终止 `code.exe`，避免误伤同名进程。
 - 安装包不内嵌 ADB / scrcpy；Windows x64 首次运行从官方 latest 补全环境。版本元数据及必要的 SHA256SUMS 直连官方，只有 ZIP 默认通过 `https://hub.wgen.top/` 加速。官方校验信息不可达时不改用代理提供的摘要；已有有效环境仍可离线使用。macOS/Linux 暂使用系统安装的工具。
+- Windows 构建需要本机 Android SDK Build Tools（应用图标解析）和 Platform Tools（Fastboot）。构建脚本将 Fastboot 及其辅助文件、许可证和摘要清单写入忽略提交的资源目录，随应用分发；首次使用提取并校验到私有缓存。
 
 手动检查最新环境时先验证本地缓存，再比较官方 tag 和 ZIP 摘要；二者未变化就复用当前目录，不重复下载。
 安装使用独立目录及原子清单切换，失败保留旧环境，并回收尚未切换成功的新目录。

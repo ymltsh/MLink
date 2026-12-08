@@ -5,6 +5,9 @@ import 'dart:io';
 import 'tool_environment.dart';
 import 'tool_cancellation.dart';
 import 'android_tool_process.dart';
+import 'fastboot_environment.dart';
+import 'tool_cache.dart';
+import 'package:path/path.dart' as p;
 
 /// 只记录本应用实际持有的 ADB 客户端句柄，不推断共享 ADB 服务归属。
 class OwnedAdbProcesses {
@@ -183,10 +186,34 @@ Future<Process> startToolProcess(
   String executable,
   List<String> arguments,
 ) async {
-  if (Platform.isAndroid && (executable == 'adb' || executable == 'scrcpy')) {
+  if (Platform.isAndroid &&
+      ['adb', 'scrcpy', 'fastboot'].contains(executable)) {
     final process = await AndroidToolProcess.start(executable, arguments);
     if (executable == 'adb') ownedAdbProcesses.track(process);
     return process;
+  }
+  if (executable == 'fastboot' && Platform.isWindows) {
+    final directory = await FastbootEnvironment.ensure();
+    final lease = await ToolLease.acquire(directory);
+    try {
+      final process = await Process.start(
+        p.join(directory.path, 'fastboot.exe'),
+        arguments,
+        environment: FastbootEnvironment.childEnvironment(directory),
+      );
+      unawaited(
+        process.exitCode
+            .then<void>(
+              (_) => lease.release(),
+              onError: (Object _) => lease.release(),
+            )
+            .catchError((Object _) {}),
+      );
+      return process;
+    } catch (_) {
+      await lease.release();
+      rethrow;
+    }
   }
   final environment = ToolEnvironment.instance;
   final lease = await environment.acquireLease();

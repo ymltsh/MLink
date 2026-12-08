@@ -107,6 +107,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     PageCategory.appManagement,
     PageCategory.superScreenshot,
     PageCategory.deviceOperations,
+    PageCategory.flashing,
   ];
 
   Widget _navigation(bool compact, {bool drawer = false}) {

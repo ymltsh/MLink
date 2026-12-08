@@ -13,7 +13,7 @@
 - 修改前检查 `git status`，保留用户未提交改动，不覆盖、回滚或自动提交无关文件。
 - Dart 文件使用 `dart format`，只格式化本次涉及的文件，不全仓格式化。
 - 异步操作检查 mounted，释放控制器、网络客户端与子进程资源。
-- 执行 ADB / scrcpy 使用独立参数列表，不将用户输入拼接进 shell 命令。
+- 执行 ADB / scrcpy / Fastboot 使用独立参数列表，不将用户输入拼接进本机 shell 命令。
 - 不结束所有 `code.exe`、ADB 或 scrcpy 进程；只管理能明确识别为本应用启动的进程。
 - 不提交设备标识、访问令牌、签名密钥、机器路径与构建产物。
 - 新分支默认 `codex/` 前缀，提交消息采用 Conventional Commits。
@@ -34,7 +34,8 @@ flutter build windows --release
 - 构建号递增，重试显式使用同一 `--build`，不要依赖自动加一。
 - 应用自身版本检查仅用户点击“设置 → 关于 → 检查更新”时联网；数值比较 x.y.z，再比较 build。
 - Windows x64 首次运行自动从 scrcpy 官方 latest 补全 ADB / scrcpy，默认 `https://hub.wgen.top/` 加速；后续验证并复用本地缓存，不在每次启动追踪 latest。
-- 所有 ADB / scrcpy 执行必须经过 `lib/app/modules/tools/services/tool_process.dart`，使用私有运行环境的绝对路径与子进程环境，不修改系统 PATH。
+- 所有 ADB / scrcpy / Fastboot 执行必须经过 `lib/app/modules/tools/services/tool_process.dart`，使用私有运行环境的绝对路径与子进程环境，不修改系统 PATH。Windows Fastboot 从构建机官方 Android SDK Platform Tools 随包带入、按摘要提取到独立私有缓存；生成二进制不提交。
+- 刷机任务由工作台持有，固定目标与文件快照，切换页面不停止任务。写入、擦除、解锁等操作必须预览命令并确认；Android Fastboot 通过 USB Host 原生协议执行，能力边界见 `docs/FLASHING.md`。
 - Android 作为控制端，经同一入口分派到原生 ADB 协议层，支持无线调试和 USB OTG；投屏采用固定协议版本的 scrcpy 服务端及原生解码，不尝试执行桌面程序。Android 文件保存使用系统目录授权，主机身份仅在应用私有存储加密保存。
 - 运行环境安装需先校验官方 SHA256、拒绝不安全归档路径，再验证可执行文件；更新失败保留旧环境，避免覆盖正在使用的文件。
 - Windows 默认发布安装程序和便携 ZIP；Android 通过 `--android` 选择，发布要求本机 `android/key.properties` 正式签名。密钥须备份复用且永不提交；详见 `docs/ANDROID.md`。

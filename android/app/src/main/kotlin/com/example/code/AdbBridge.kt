@@ -47,6 +47,8 @@ class AdbBridge(private val activity: Activity) : MethodChannel.MethodCallHandle
         val cancelled = AtomicBoolean(false)
         val resources = CopyOnWriteArrayList<Closeable>()
         var future: Future<*>? = null
+        @Volatile var input: OutputStream? = null
+        val inputWorker = Executors.newSingleThreadExecutor()
         private val finished = AtomicBoolean(false)
         fun check() { if (cancelled.get() || Thread.currentThread().isInterrupted) throw InterruptedIOException("已取消") }
         fun own(stream: AdbStream): AdbStream {
@@ -58,6 +60,7 @@ class AdbBridge(private val activity: Activity) : MethodChannel.MethodCallHandle
         fun text(text: String) = out(text.toByteArray(Charsets.UTF_8))
         fun finish(code: Int) {
             if (!finished.compareAndSet(false, true)) return
+            inputWorker.shutdown()
             for (resource in resources) runCatching { resource.close() }
             tasks.remove(id)
             main.post { sink?.success(mapOf("id" to id, "kind" to "exit", "code" to code)) }
@@ -83,7 +86,7 @@ class AdbBridge(private val activity: Activity) : MethodChannel.MethodCallHandle
             "start" -> {
                 val executable = call.argument<String>("executable") ?: ""
                 val args = call.argument<List<String>>("arguments") ?: emptyList()
-                if (executable !in listOf("adb", "scrcpy") || args.any { it.contains('\u0000') }) {
+                if (executable !in listOf("adb", "scrcpy", "fastboot") || args.any { it.contains('\u0000') }) {
                     result.error("ARGUMENT", "无效的工具参数", null); return
                 }
                 val task = Task(counter.getAndIncrement(), executable, args)
@@ -99,7 +102,7 @@ class AdbBridge(private val activity: Activity) : MethodChannel.MethodCallHandle
                         if (!task.cancelled.get()) {
                             var message = e.message ?: e.javaClass.simpleName
                             if (task.args.firstOrNull() == "pair") task.args.lastOrNull()?.let { message = message.replace(it, "******") }
-                            emit(task.id, "stderr", "ADB 操作失败：$message\n".toByteArray())
+                            emit(task.id, "stderr", "${if (task.executable == "fastboot") "Fastboot" else "ADB"} 操作失败：$message\n".toByteArray())
                         }
                         task.finish(if (task.cancelled.get()) 130 else 1)
                     }
@@ -107,6 +110,24 @@ class AdbBridge(private val activity: Activity) : MethodChannel.MethodCallHandle
                 result.success(null)
             }
             "cancel" -> { tasks[call.argument<Int>("id")]?.cancel(); result.success(null) }
+            "stdin" -> {
+                val task = tasks[call.argument<Int>("id")]
+                val bytes = call.argument<ByteArray>("bytes")
+                val arguments = task?.args?.let { if (it.firstOrNull() == "-s") it.drop(2) else it }
+                if (task == null || task.executable != "adb" || arguments != listOf("shell") || bytes == null || bytes.size > 65536) { result.error("STDIN", "当前任务不接受输入", null); return }
+                try { task.inputWorker.execute {
+                    try {
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                        while (task.input == null && tasks[task.id] === task && System.nanoTime() < deadline) { task.check(); Thread.sleep(25) }
+                        task.check()
+                        check(tasks[task.id] === task) { "任务已结束" }
+                        val input = task.input ?: throw IOException("Shell 尚未就绪，请重试")
+                        input.write(bytes); input.flush(); main.post { result.success(null) }
+                    }
+                    catch (e: Exception) { main.post { result.error("STDIN", "发送输入失败", null) } }
+                } } catch (e: RejectedExecutionException) { result.error("STDIN", "任务已结束", null) }
+            }
+            "closeStdin" -> { tasks[call.argument<Int>("id")]?.let { task -> workers.execute { runCatching { task.input?.close() } } }; result.success(null) }
             else -> result.notImplemented()
         }
     }
@@ -120,6 +141,7 @@ class AdbBridge(private val activity: Activity) : MethodChannel.MethodCallHandle
     fun quote(value: String) = "'" + value.replace("'", "'\"'\"'") + "'"
     private fun command(args: List<String>) = if (args.size == 1) args[0] else args.joinToString(" ") { quote(it) }
     private fun execute(task: Task): Int {
+        if (task.executable == "fastboot") return AndroidFastboot.execute(activity, task)
         var args = task.args
         var serial: String? = null
         if (args.firstOrNull() == "-s") { require(args.size >= 3); serial = args[1]; args = args.drop(2) }
@@ -170,11 +192,43 @@ class AdbBridge(private val activity: Activity) : MethodChannel.MethodCallHandle
                 usbTransports.remove(target)?.close()
                 task.text("disconnected $target\n")
             }
-            "version", "help", "start-server" -> task.text("MLink Android ADB protocol client\n")
+            "version", "--version", "help", "--help", "start-server", "server-status" -> task.text("MLink Android ADB protocol client\n")
             else -> {
                 val manager = manager(requireNotNull(serial) { "请先选择设备" })
                 when (args.firstOrNull()) {
-                    "shell" -> return shell(task, manager, command(args.drop(1)))
+                    "shell" -> {
+                        if (args.size == 1) {
+                            val stream = task.own(manager.openStream("shell:"))
+                            task.input = stream.openOutputStream()
+                            copyOutput(task, stream.openInputStream())
+                        } else return shell(task, manager, command(args.drop(1)))
+                    }
+                    "get-state" -> task.text("device\n")
+                    "logcat" -> return shell(task, manager, command(listOf("logcat") + args.drop(1)))
+                    "sideload" -> {
+                        require(args.size == 2)
+                        val file = File(args[1]); require(file.isFile && file.length() > 0) { "请选择有效 ZIP 文件" }
+                        val size = file.length(); val blockSize = 65536
+                        val stream = task.own(manager.openStream("sideload-host:$size:$blockSize"))
+                        val input = DataInputStream(stream.openInputStream()); val output = stream.openOutputStream()
+                        RandomAccessFile(file, "r").use { source ->
+                            val request = ByteArray(8)
+                            var sent = 0L; var last = -1
+                            while (true) {
+                                task.check(); input.readFully(request)
+                                val text = String(request, Charsets.US_ASCII)
+                                if (text == "DONEDONE") { task.text("包传输结束，请在 Recovery 屏幕确认安装结果。\n"); break }
+                                if (text == "FAILFAIL") throw IOException("Recovery 返回安装失败，请查看设备屏幕")
+                                require(Regex("[0-9]{8}").matches(text)) { "Sideload 返回无效块号" }
+                                val offset = text.toLong() * blockSize
+                                require(offset < size) { "Recovery 请求超出文件范围" }
+                                val bytes = ByteArray(minOf(blockSize.toLong(), size - offset).toInt())
+                                source.seek(offset); source.readFully(bytes); output.write(bytes); output.flush(); sent += bytes.size
+                                val percent = (sent * 47 / size).coerceAtMost(100).toInt()
+                                if (percent != last) { task.text("Sideload 传输 $percent%\n"); last = percent }
+                            }
+                        }
+                    }
                     "exec-out" -> {
                         val stream = task.own(manager.openStream("exec:" + command(args.drop(1))))
                         copyOutput(task, stream.openInputStream())
