@@ -1,8 +1,8 @@
 class AppConfig {
   static const appName = '妙联';
   static const appLicense = 'MIT';
-  static const appVersion = '1.0.2';
-  static const appBuild = 3;
+  static const appVersion = '1.0.3';
+  static const appBuild = 4;
   static const defaultToolsProxy = 'https://hub.wgen.top/';
   static const scrcpyLatestApi =
       'https://api.github.com/repos/Genymobile/scrcpy/releases/latest';

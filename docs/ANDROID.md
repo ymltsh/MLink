@@ -48,6 +48,7 @@ keyPassword=<本机密码>
 
 - 所有业务仍经过 `tool_process.dart`；Android 分派到 `AndroidToolProcess`，通过平台通道将字节流、退出码和取消映射到现有 Process 接口。
 - `AdbBridge` 使用 [libadb-android 3.1.1](https://github.com/MuntashirAkon/libadb-android/tree/3.1.1)，通过 Conscrypt 处理无线调试 TLS 与配对。RSA 主机身份由 AndroidKeyStore 的 AES-GCM 密钥加密，保存在应用不备份目录；不会写入源码或日志。
+- 身份证书签名通过 `JcaContentSignerBuilder("SHA256withRSA")` 使用 Android JCA 默认 Provider 选择，不绑定 BC。显式创建的 BC Provider 依赖反射注册算法，Release 的 R8 裁剪可能移除 RSA 注册类并导致初始化失败；无需为此替换系统 Provider 或重置已有身份。
 - `UsbAdbTransport` 将应用已获得权限的 USB ADB 接口接入同一协议层，本地代理只监听回环地址、只接受一次连接并随会话关闭。
 - 投屏固定使用官方 [scrcpy 3.3.4](https://github.com/Genymobile/scrcpy/tree/v3.3.4) 的服务端和对应协议。构建时下载并核对固定官方 SHA256：`8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e`；仅写入忽略提交的构建目录。Android 启动无需联网下载工具。
 - Android APK 附带 libadb、scrcpy、Conscrypt、Bouncy Castle 和 Spake2 许可，设置“开源许可”可查看。Spake2 为动态原生依赖，其 LGPL 许可及所引用 GPL 文本一同分发；对应源码和重建方式见 [Spake2 Java](https://github.com/MuntashirAkon/spake2-java)。修改原生库时可在 Gradle 中替换该依赖后重新打包安装。

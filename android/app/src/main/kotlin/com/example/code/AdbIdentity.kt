@@ -6,7 +6,6 @@ import android.security.keystore.KeyProperties
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
-import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.io.*
 import java.math.BigInteger
@@ -48,10 +47,11 @@ object AdbIdentity {
         }
         val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
         val subject = X500Name("CN=MLink ADB")
+        // 由 Android JCA 选择签名实现，避免依赖被 R8 裁剪的 BC 反射算法注册类。
         val cert = JcaX509CertificateConverter().getCertificate(JcaX509v3CertificateBuilder(
             subject, BigInteger(128, SecureRandom()), Date(System.currentTimeMillis() - 86400000),
             Date(System.currentTimeMillis() + 10L * 365 * 86400000), subject, pair.public)
-            .build(JcaContentSignerBuilder("SHA256withRSA").setProvider(BouncyCastleProvider()).build(pair.private)))
+            .build(JcaContentSignerBuilder("SHA256withRSA").build(pair.private)))
         val output = ByteArrayOutputStream()
         DataOutputStream(output).use { it.writeInt(pair.private.encoded.size); it.write(pair.private.encoded); it.write(cert.encoded) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, wrappingKey) }
