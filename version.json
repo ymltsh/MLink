@@ -1,18 +1,31 @@
 {
   "latest": {
-    "version": "1.0.4",
-    "build": 5,
-    "name": "妙联 v1.0.4",
+    "version": "1.0.5",
+    "build": 6,
+    "name": "妙联 v1.0.5",
     "date": "2026-12-08",
-    "notes": "## 妙联 1.0.4\n\n- 更新应用 Logo，同步 Android、Windows、安装程序和应用内品牌图标。\n- 保留新 Logo 的透明圆角边缘。\n",
+    "notes": "- 新增独立“刷机”页面：Recovery Sideload、Fastboot 分区镜像刷写、临时启动、模式重启、槽位与高级操作。\n- 新增更易用的 ADB / Fastboot 命令行，支持目标选择、模板、历史、实时输出、交互 shell 与日志保存。\n- 刷写前预览设备、命令和文件 SHA256；任务切换页面后继续运行，停止与退出增加确认。\n- Android 支持原生 USB Fastboot 和 Recovery Sideload；大型镜像自动拆分及整包 Fastboot update 请使用 Windows 端。\n- 优化应用页竖屏布局：功能切换折叠为菜单，筛选排序收进面板，长按进入批量选择，应用列表更紧凑。\n",
     "urls": {
-      "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.4/mlink-setup-1.0.4.exe",
-      "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.4/mlink-windows-1.0.4.zip",
-      "android": "https://github.com/ymltsh/MLink/releases/download/v1.0.4/mlink-1.0.4.apk"
+      "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.5/mlink-setup-1.0.5.exe",
+      "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.5/mlink-windows-1.0.5.zip",
+      "android": "https://github.com/ymltsh/MLink/releases/download/v1.0.5/mlink-1.0.5.apk"
     },
-    "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.4"
+    "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.5"
   },
   "history": [
+    {
+      "version": "1.0.4",
+      "build": 5,
+      "name": "妙联 v1.0.4",
+      "date": "2026-12-08",
+      "notes": "## 妙联 1.0.4\n\n- 更新应用 Logo，同步 Android、Windows、安装程序和应用内品牌图标。\n- 保留新 Logo 的透明圆角边缘。\n",
+      "urls": {
+        "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.4/mlink-setup-1.0.4.exe",
+        "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.4/mlink-windows-1.0.4.zip",
+        "android": "https://github.com/ymltsh/MLink/releases/download/v1.0.4/mlink-1.0.4.apk"
+      },
+      "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.4"
+    },
     {
       "version": "1.0.3",
       "build": 4,
