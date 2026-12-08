@@ -8,7 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def build():
     source = Image.open(ROOT / 'assets/branding/logo_source.png').convert('RGBA')
     # 仅裁掉原稿画布留白，保持图案、配色、描边和阴影。
-    if source.getextrema()[3][0] < 255:
+    transparent = source.getextrema()[3][0] < 255
+    if transparent:
         bounds = source.getchannel('A').getbbox()
     else:
         background = Image.new('RGB', source.size, source.convert('RGB').getpixel((0, 0)))
@@ -19,7 +20,7 @@ def build():
     artwork = source.crop(bounds)
     edge = max(artwork.size)
     size = round(edge * 1.08)
-    logo = Image.new('RGBA', (size, size), 'white')
+    logo = Image.new('RGBA', (size, size), (255, 255, 255, 0) if transparent else 'white')
     logo.alpha_composite(artwork, ((size - artwork.width) // 2, (size - artwork.height) // 2))
     logo = logo.resize((512, 512), Image.Resampling.LANCZOS)
     logo.save(ROOT / 'assets/branding/logo.png')
