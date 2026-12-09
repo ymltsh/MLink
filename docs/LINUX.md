@@ -1,5 +1,7 @@
 # Linux 手动构建
 
+正式版 Linux x64 归档可从 [发布页](https://github.com/ymltsh/MLink/releases/latest) 下载；Linux 应用“检查更新”会显示对应下载按钮。维护者可按以下方式手动构建新归档。
+
 GitHub 仓库的 **Actions → Linux build → Run workflow** 可构建 Linux x64 Release。仅支持手动触发，不在 push / PR 时运行，也不自动发布 Release。
 
 构建完成后，从运行页面的 Artifacts 下载 `mlink-linux-x64-<版本+构建号>`，包含完整安装目录的 `.tar.gz` 和 SHA256 校验文件。解压归档后运行 `./code`，保留同目录下的 `data/` 与 `lib/`。

@@ -59,6 +59,8 @@ class _UpdateCheckTileState extends State<UpdateCheckTile> {
         }
       } else if (Platform.isAndroid && release.urls['android'] != null) {
         downloads['下载 APK'] = release.urls['android']!;
+      } else if (Platform.isLinux && release.urls['linux'] != null) {
+        downloads['下载 Linux x64'] = release.urls['linux']!;
       }
       setState(() => _busy = false);
       await showDialog<void>(
