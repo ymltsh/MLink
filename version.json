@@ -1,18 +1,30 @@
 {
   "latest": {
-    "version": "1.0.6",
-    "build": 7,
-    "name": "妙联 v1.0.6",
-    "date": "2026-12-08",
-    "notes": "## 妙联 1.0.6\n\n- 重构应用管理：由目标设备上的轻量 Agent 直接读取应用信息，获取目录时不再下载目标应用的完整 APK。\n- Windows 与 Android 控制端统一读取协议，应用名称按目标设备语言解析，支持 Split APK、系统应用、禁用状态和用户隔离。\n- 图标改为可见时按需批量读取，支持自适应及矢量图标，并限制缓存内存占用。\n- 加强 Agent 自动部署、版本与完整性校验、超时、取消及资源错误隔离；单个应用图标异常时继续显示其余应用。\n- 保留主动提取安装包、现有 ADB 加密初始化修复和 scrcpy 投屏功能。\n",
+    "version": "1.0.7",
+    "build": 8,
+    "name": "妙联 v1.0.7",
+    "date": "2026-12-09",
+    "notes": "## 妙联 1.0.7\n\n本次更新面向 Windows x64，新增节点式操作自动化工作流。\n\n- 支持插入、拖动排序、复制及启用/停用操作节点，配置循环和前台应用判断分支。\n- 新增“打开应用”节点，可填写包名或搜索设备应用，并设置打开后的等待时间。\n- 设备按键支持电源、锁屏、唤醒、音量加减、静音及常用导航操作。\n- 录制片段作为独立节点，可追加录制、重录、编辑步骤和试运行，并提供更多设备按键。\n- 支持保存工作流、导入旧操作脚本，以及导出保留循环和分支的 PowerShell / Shell 脚本。\n- 工作流切页后保留，运行时固定目标设备和流程；支持停止后续节点。\n- 修正节点库在部分窗口尺寸下隐藏、空流程运行入口和录制窗口错误信息挤占预览的问题。\n- 输入权限被手机拒绝时，界面提示开启“USB 调试（安全设置）”、重启并重新连接，详细错误可在日志中查看。\n\n录制预览采用定时 ADB 截图，仅记录录制窗口内的操作；屏幕坐标和方向需与节点配置一致。唤醒屏幕不会解除锁屏。\n",
     "urls": {
-      "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.6/mlink-setup-1.0.6.exe",
-      "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.6/mlink-windows-1.0.6.zip",
-      "android": "https://github.com/ymltsh/MLink/releases/download/v1.0.6/mlink-1.0.6.apk"
+      "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.7/mlink-setup-1.0.7.exe",
+      "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.7/mlink-windows-1.0.7.zip"
     },
-    "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.6"
+    "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.7"
   },
   "history": [
+    {
+      "version": "1.0.6",
+      "build": 7,
+      "name": "妙联 v1.0.6",
+      "date": "2026-12-08",
+      "notes": "## 妙联 1.0.6\n\n- 重构应用管理：由目标设备上的轻量 Agent 直接读取应用信息，获取目录时不再下载目标应用的完整 APK。\n- Windows 与 Android 控制端统一读取协议，应用名称按目标设备语言解析，支持 Split APK、系统应用、禁用状态和用户隔离。\n- 图标改为可见时按需批量读取，支持自适应及矢量图标，并限制缓存内存占用。\n- 加强 Agent 自动部署、版本与完整性校验、超时、取消及资源错误隔离；单个应用图标异常时继续显示其余应用。\n- 保留主动提取安装包、现有 ADB 加密初始化修复和 scrcpy 投屏功能。\n",
+      "urls": {
+        "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.6/mlink-setup-1.0.6.exe",
+        "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.6/mlink-windows-1.0.6.zip",
+        "android": "https://github.com/ymltsh/MLink/releases/download/v1.0.6/mlink-1.0.6.apk"
+      },
+      "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.6"
+    },
     {
       "version": "1.0.5",
       "build": 6,
