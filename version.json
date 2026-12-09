@@ -1,17 +1,29 @@
 {
   "latest": {
-    "version": "1.0.7",
-    "build": 8,
-    "name": "妙联 v1.0.7",
+    "version": "1.0.8",
+    "build": 9,
+    "name": "妙联 v1.0.8",
     "date": "2026-12-09",
-    "notes": "## 妙联 1.0.7\n\n本次更新面向 Windows x64，新增节点式操作自动化工作流。\n\n- 支持插入、拖动排序、复制及启用/停用操作节点，配置循环和前台应用判断分支。\n- 新增“打开应用”节点，可填写包名或搜索设备应用，并设置打开后的等待时间。\n- 设备按键支持电源、锁屏、唤醒、音量加减、静音及常用导航操作。\n- 录制片段作为独立节点，可追加录制、重录、编辑步骤和试运行，并提供更多设备按键。\n- 支持保存工作流、导入旧操作脚本，以及导出保留循环和分支的 PowerShell / Shell 脚本。\n- 工作流切页后保留，运行时固定目标设备和流程；支持停止后续节点。\n- 修正节点库在部分窗口尺寸下隐藏、空流程运行入口和录制窗口错误信息挤占预览的问题。\n- 输入权限被手机拒绝时，界面提示开启“USB 调试（安全设置）”、重启并重新连接，详细错误可在日志中查看。\n\n录制预览采用定时 ADB 截图，仅记录录制窗口内的操作；屏幕坐标和方向需与节点配置一致。唤醒屏幕不会解除锁屏。\n",
+    "notes": "## 妙联 1.0.8\n\n本次更新面向 Windows x64，完善操作自动化工作流。\n\n- 新增“结束应用”节点，可从设备应用列表选择或填写包名，并配置结束后的等待时间。\n- Windows 独立脚本导出改为 BAT 批处理，保留循环、条件分支、打开/结束应用、设备按键及录制片段。\n- 灰色的“运行工作流”按钮现在支持鼠标悬停提示，明确显示未选设备、参数无效或任务运行中等原因。\n- 未选择执行设备时，页面与按钮提示会指引在左下角选择已连接并授权的设备；重新打开的工作流使用当前选择的设备。\n\n### 使用提示\n\n工作流仍保存为 .mlink 文件。Windows 导出的脚本可使用 workflow.bat \"设备序列号\" \"ADB可执行文件路径\" 运行，第二个参数可省略。BAT 等待由设备端 sleep 执行，需要设备支持小数秒。运行前请确认设备屏幕尺寸与方向。\n\n“结束应用”使用强行停止，应用内未保存的内容可能丢失。\n",
     "urls": {
-      "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.7/mlink-setup-1.0.7.exe",
-      "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.7/mlink-windows-1.0.7.zip"
+      "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.8/mlink-setup-1.0.8.exe",
+      "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.8/mlink-windows-1.0.8.zip"
     },
-    "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.7"
+    "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.8"
   },
   "history": [
+    {
+      "version": "1.0.7",
+      "build": 8,
+      "name": "妙联 v1.0.7",
+      "date": "2026-12-09",
+      "notes": "## 妙联 1.0.7\n\n本次更新面向 Windows x64，新增节点式操作自动化工作流。\n\n- 支持插入、拖动排序、复制及启用/停用操作节点，配置循环和前台应用判断分支。\n- 新增“打开应用”节点，可填写包名或搜索设备应用，并设置打开后的等待时间。\n- 设备按键支持电源、锁屏、唤醒、音量加减、静音及常用导航操作。\n- 录制片段作为独立节点，可追加录制、重录、编辑步骤和试运行，并提供更多设备按键。\n- 支持保存工作流、导入旧操作脚本，以及导出保留循环和分支的 PowerShell / Shell 脚本。\n- 工作流切页后保留，运行时固定目标设备和流程；支持停止后续节点。\n- 修正节点库在部分窗口尺寸下隐藏、空流程运行入口和录制窗口错误信息挤占预览的问题。\n- 输入权限被手机拒绝时，界面提示开启“USB 调试（安全设置）”、重启并重新连接，详细错误可在日志中查看。\n\n录制预览采用定时 ADB 截图，仅记录录制窗口内的操作；屏幕坐标和方向需与节点配置一致。唤醒屏幕不会解除锁屏。\n",
+      "urls": {
+        "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.7/mlink-setup-1.0.7.exe",
+        "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.7/mlink-windows-1.0.7.zip"
+      },
+      "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.7"
+    },
     {
       "version": "1.0.6",
       "build": 7,
