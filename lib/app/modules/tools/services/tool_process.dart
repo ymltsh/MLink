@@ -220,7 +220,7 @@ Future<Process> startToolProcess(
   try {
     final process = await Process.start(
       environment.executableIn(lease?.directory, executable),
-      arguments,
+      environment.argumentsFor(executable, arguments),
       environment: environment.environmentIn(lease?.directory),
     );
     if (executable == 'adb') ownedAdbProcesses.track(process);

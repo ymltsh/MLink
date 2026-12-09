@@ -13,8 +13,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/config/app_config.dart';
 import 'tool_cache.dart';
+import 'linux_tool_environment.dart';
 
-enum ToolPhase { idle, checking, downloading, extracting, ready, failed }
+enum ToolPhase {
+  idle,
+  checking,
+  downloading,
+  extracting,
+  installing,
+  ready,
+  failed,
+}
 
 class ScrcpyAsset {
   final String tag;
@@ -104,6 +113,10 @@ class ToolEnvironment extends ChangeNotifier {
   final ToolDownload _download;
   final Future<void> Function(Directory) _validate;
   final bool _windows;
+  final _linux = LinuxToolEnvironment();
+  Map<String, String> get linuxExecutables =>
+      Map.unmodifiable(_linux.executables);
+  LinuxInstallPlan? get linuxInstallPlan => _linux.plan;
   Future<bool>? _pending;
   Directory? _directory;
   ToolPhase phase = ToolPhase.idle;
@@ -117,7 +130,8 @@ class ToolEnvironment extends ChangeNotifier {
   bool get busy =>
       phase == ToolPhase.checking ||
       phase == ToolPhase.downloading ||
-      phase == ToolPhase.extracting;
+      phase == ToolPhase.extracting ||
+      phase == ToolPhase.installing;
   String? get directory => _directory?.path;
 
   ToolEnvironment({
@@ -162,7 +176,25 @@ class ToolEnvironment extends ChangeNotifier {
 
   String executable(String name) => executableIn(_directory, name);
 
+  List<String> argumentsFor(String executable, List<String> arguments) {
+    if (!Platform.isLinux || executable != 'scrcpy') return arguments;
+    // 发行版可能提供 scrcpy 1.x，稳定的短选项同时适用于新旧版本。
+    return [
+      for (final argument in arguments)
+        if (argument.startsWith('--video-bit-rate=')) ...[
+          '-b',
+          argument.substring('--video-bit-rate='.length),
+        ] else
+          argument,
+    ];
+  }
+
   String executableIn(Directory? directory, String name) {
+    if (Platform.isLinux && LinuxToolEnvironment.tools.contains(name)) {
+      final executable = _linux.executables[name];
+      if (executable == null) throw StateError('Linux $name 运行环境未就绪，请补全运行环境');
+      return executable;
+    }
     if (name != 'adb' && name != 'scrcpy') return name;
     if (directory == null) {
       if (_windows) throw StateError('ADB / scrcpy 私有运行环境未就绪，请重新检查运行环境');
@@ -174,6 +206,12 @@ class ToolEnvironment extends ChangeNotifier {
   Map<String, String>? get processEnvironment => environmentIn(_directory);
 
   Map<String, String>? environmentIn(Directory? directory) {
+    if (Platform.isLinux) {
+      return Map<String, String>.from(Platform.environment)..addAll({
+        if (_linux.executables['adb'] != null)
+          'ADB': _linux.executables['adb']!,
+      });
+    }
     if (directory == null) return null;
     final env = Map<String, String>.from(Platform.environment);
     final pathKey = env.keys.firstWhere(
@@ -187,9 +225,9 @@ class ToolEnvironment extends ChangeNotifier {
     return env;
   }
 
-  Future<bool> ensure({bool force = false}) {
+  Future<bool> ensure({bool force = false, bool installLinux = false}) {
     if (_pending != null) return _pending!;
-    _pending = _ensure(force).whenComplete(() => _pending = null);
+    _pending = _ensure(force, installLinux).whenComplete(() => _pending = null);
     return _pending!;
   }
 
@@ -200,7 +238,7 @@ class ToolEnvironment extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> _ensure(bool force) async {
+  Future<bool> _ensure(bool force, bool installLinux) async {
     Directory? temporary;
     try {
       _status(ToolPhase.checking, '正在检查 ADB / scrcpy 运行环境…');
@@ -209,6 +247,18 @@ class ToolEnvironment extends ChangeNotifier {
         prefs.getString(proxyPreference) ?? AppConfig.defaultToolsProxy,
       );
       if (!_windows) {
+        if (Platform.isLinux) {
+          await _linux.ensure(
+            install: installLinux,
+            onStatus: (text) => _status(ToolPhase.installing, text),
+          );
+          version = _linux.scrcpyVersion;
+          _status(
+            ToolPhase.ready,
+            'Linux ADB / scrcpy / Fastboot 已就绪${version == null ? '' : '，scrcpy $version'}',
+          );
+          return true;
+        }
         if (Platform.isAndroid) {
           await const MethodChannel(
             'mlink/adb',
@@ -335,7 +385,9 @@ class ToolEnvironment extends ChangeNotifier {
           error,
           stackTrace: stack,
           task: '运行环境',
-          summary: '运行环境补全失败，请重试',
+          summary: error is LinuxToolSetupException
+              ? error.message
+              : '运行环境补全失败，请重试',
         ),
       );
       return false;

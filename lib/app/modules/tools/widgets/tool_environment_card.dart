@@ -12,6 +12,56 @@ class ToolEnvironmentCard extends StatelessWidget {
   final VoidCallback? onReady;
   const ToolEnvironmentCard({super.key, this.environment, this.onReady});
 
+  Future<void> _complete(BuildContext context, ToolEnvironment tools) async {
+    if (Platform.isLinux && tools.linuxInstallPlan != null) {
+      final plan = tools.linuxInstallPlan!;
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('补全 Linux 运行环境（需要 root）'),
+          content: SizedBox(
+            width: 560,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('将通过系统配置的软件源安装缺失的软件包：${plan.packages.join('、')}。'),
+                  const SizedBox(height: 12),
+                  const Text('系统将弹出 root 授权框。密码由系统处理，妙联不会读取或保存；只有安装命令会提权。'),
+                  const SizedBox(height: 12),
+                  SelectableText(
+                    plan.displayCommands,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('授权并安装'),
+            ),
+          ],
+        ),
+      );
+      if (yes != true || !context.mounted) return;
+    }
+    final ready = await tools.ensure(
+      force: tools.directory != null,
+      installLinux: Platform.isLinux,
+    );
+    if (context.mounted && ready) onReady?.call();
+  }
+
   Future<void> _configure(BuildContext context, ToolEnvironment tools) async {
     var value = tools.proxyBase;
     final formKey = GlobalKey<FormState>();
@@ -97,12 +147,19 @@ class ToolEnvironmentCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                'ADB / scrcpy 运行环境',
+                'ADB / scrcpy / Fastboot 运行环境',
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
               ),
               const SizedBox(height: 8),
               const SizedBox(height: 12),
               Text(tools.message),
+              if (Platform.isLinux)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    '首次补全缺失工具需要 root 授权。安装完成后以普通用户运行；已就绪时只检查，不自动升级系统软件包。',
+                  ),
+                ),
               if (tools.phase == ToolPhase.failed) const ViewLogsButton(),
               if (tools.busy) ...[
                 const SizedBox(height: 8),
@@ -117,10 +174,23 @@ class ToolEnvironmentCard extends StatelessWidget {
                   children: [
                     if (tools.directory != null)
                       SelectableText('安装位置：${tools.directory}'),
-                    const SizedBox(height: 8),
-                    Text(
-                      '下载源：${tools.proxyBase.isEmpty ? 'GitHub 直连' : tools.proxyBase}',
-                    ),
+                    if (Platform.isLinux) ...[
+                      for (final entry in tools.linuxExecutables.entries)
+                        SelectableText('${entry.key}：${entry.value}'),
+                      if (tools.linuxInstallPlan != null) ...[
+                        const SizedBox(height: 8),
+                        SelectableText(
+                          '安装命令：\n${tools.linuxInstallPlan!.displayCommands}',
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      const Text(
+                        '通过系统包管理器下载并验证软件包；需要桌面 PolicyKit 授权代理。没有授权框时可在终端手动安装后重新检查。',
+                      ),
+                    ] else
+                      Text(
+                        '下载源：${tools.proxyBase.isEmpty ? 'GitHub 直连' : tools.proxyBase}',
+                      ),
                   ],
                 ),
               const SizedBox(height: 12),
@@ -142,23 +212,23 @@ class ToolEnvironmentCard extends StatelessWidget {
                     FilledButton.icon(
                       onPressed: tools.busy
                           ? null
-                          : () async {
-                              if (await tools.ensure(
-                                force: tools.directory != null,
-                              )) {
-                                onReady?.call();
-                              }
-                            },
+                          : () => _complete(context, tools),
                       icon: const Icon(Icons.download),
                       label: Text(
-                        tools.phase == ToolPhase.failed
+                        Platform.isLinux
+                            ? tools.phase == ToolPhase.ready
+                                  ? '检查环境'
+                                  : tools.phase == ToolPhase.failed
+                                  ? '重试补全（需要 root）'
+                                  : '补全环境（需要 root）'
+                            : tools.phase == ToolPhase.failed
                             ? '重试补全'
                             : tools.directory != null
                             ? '更新环境'
                             : '补全运行环境',
                       ),
                     ),
-                  if (!Platform.isAndroid)
+                  if (!Platform.isAndroid && !Platform.isLinux)
                     TextButton(
                       onPressed: tools.busy
                           ? null
