@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'operation_program.dart';
 import 'operation_key_presets.dart';
+import 'operation_adb_command.dart';
 
 enum OperationNodeType {
   tap,
@@ -14,6 +15,7 @@ enum OperationNodeType {
   condition,
   openApp,
   stopApp,
+  adbCommand,
 }
 
 extension OperationNodeTypeLabel on OperationNodeType {
@@ -23,6 +25,7 @@ extension OperationNodeTypeLabel on OperationNodeType {
     OperationNodeType.key => '设备按键',
     OperationNodeType.openApp => '打开应用',
     OperationNodeType.stopApp => '结束应用',
+    OperationNodeType.adbCommand => '自定义 ADB 命令',
     OperationNodeType.text => '输入文本',
     OperationNodeType.wait => '等待',
     OperationNodeType.recording => '录制片段',
@@ -36,6 +39,7 @@ extension OperationNodeTypeLabel on OperationNodeType {
     OperationNodeType.key => '电源、锁屏、唤醒、音量和导航按键',
     OperationNodeType.openApp => '按包名打开应用，或从设备应用列表中选择',
     OperationNodeType.stopApp => '按包名强行停止应用，或从设备应用列表中选择',
+    OperationNodeType.adbCommand => '向固定目标设备发送自定义 ADB 命令',
     OperationNodeType.text => '输入英文、数字和常用 ASCII 字符',
     OperationNodeType.wait => '等待指定时长后继续',
     OperationNodeType.recording => '录制一组设备操作，作为一个节点重放',
@@ -56,6 +60,8 @@ class OperationNode {
   final bool enabled;
   final int x, y, endX, endY, durationMs, keyCode, repeat;
   final String text, packageName, recordingSource;
+  final String adbCommand;
+  final int timeoutSeconds;
   final List<OperationNode> children, otherwise;
 
   const OperationNode({
@@ -73,6 +79,8 @@ class OperationNode {
     this.text = '',
     this.packageName = 'com.android.settings',
     this.recordingSource = '',
+    this.adbCommand = '',
+    this.timeoutSeconds = 30,
     this.children = const [],
     this.otherwise = const [],
   });
@@ -95,6 +103,8 @@ class OperationNode {
     String? text,
     String? packageName,
     String? recordingSource,
+    String? adbCommand,
+    int? timeoutSeconds,
     List<OperationNode>? children,
     List<OperationNode>? otherwise,
   }) => OperationNode(
@@ -112,6 +122,8 @@ class OperationNode {
     text: text ?? this.text,
     packageName: packageName ?? this.packageName,
     recordingSource: recordingSource ?? this.recordingSource,
+    adbCommand: adbCommand ?? this.adbCommand,
+    timeoutSeconds: timeoutSeconds ?? this.timeoutSeconds,
     children: List.unmodifiable(children ?? this.children),
     otherwise: List.unmodifiable(otherwise ?? this.otherwise),
   );
@@ -133,6 +145,10 @@ class OperationNode {
     OperationNodeType.stopApp =>
       packageName.isEmpty ? '请选择要结束的应用' : '$packageName · 结束后等待 $durationMs ms',
     OperationNodeType.text => text.isEmpty ? '尚未设置文本' : text,
+    OperationNodeType.adbCommand =>
+      adbCommand.trim().isEmpty
+          ? '请填写设备命令'
+          : '${adbCommand.replaceAll(RegExp(r'\s+'), ' ').trim()} · 超时 $timeoutSeconds 秒',
     OperationNodeType.wait => '$durationMs ms',
     OperationNodeType.recording =>
       recordingSource.isEmpty
@@ -166,6 +182,10 @@ class OperationNode {
     'text': text,
     'packageName': packageName,
     'recordingSource': recordingSource,
+    if (type == OperationNodeType.adbCommand) ...{
+      'adbCommand': adbCommand,
+      'timeoutSeconds': timeoutSeconds,
+    },
     'children': children.map((node) => node.toJson()).toList(),
     'otherwise': otherwise.map((node) => node.toJson()).toList(),
   };
@@ -307,6 +327,8 @@ class OperationWorkflow {
             text: string(item, 'text', ''),
             packageName: string(item, 'packageName', 'com.android.settings'),
             recordingSource: recording,
+            adbCommand: string(item, 'adbCommand', ''),
+            timeoutSeconds: integer(item, 'timeoutSeconds', 30),
             children: children,
             otherwise: otherwise,
           );
@@ -359,6 +381,11 @@ class OperationWorkflow {
               throw const FormatException('操作后等待时间应为0至600000毫秒');
             steps += node.durationMs > 0 ? 2 : 1;
             time += node.durationMs;
+          } else if (node.type == OperationNodeType.adbCommand) {
+            OperationAdbCommand.parse(node.adbCommand);
+            if (node.timeoutSeconds < 1 || node.timeoutSeconds > 600)
+              throw const FormatException('命令超时应为1至600秒');
+            steps++;
           } else if (node.type == OperationNodeType.condition) {
             if (!RegExp(
               r'^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$',

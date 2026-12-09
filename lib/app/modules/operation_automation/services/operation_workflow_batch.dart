@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import '../operation_program.dart';
 import '../operation_workflow.dart';
+import '../operation_adb_command.dart';
 
 /// BAT 用子程序表示序列，避免嵌套块中的变量提前展开改变流程语义。
 class OperationWorkflowBatch {
@@ -49,6 +52,27 @@ class OperationWorkflowBatch {
             );
             check();
             wait(node.durationMs);
+          case OperationNodeType.adbCommand:
+            var arguments = OperationAdbCommand.parse(
+              node.adbCommand,
+            ).arguments;
+            if (arguments.first == 'shell' || arguments.first == 'exec-out') {
+              // 设备脚本编码为安全的 ASCII，管道只在目标 Android 上执行。
+              final encoded = base64Encode(utf8.encode('${arguments[1]}\n'));
+              arguments = [arguments.first, 'echo $encoded | base64 -d | sh'];
+            }
+            final line =
+                '"%MLINK_ADB%" -s "%MLINK_SERIAL%" ${arguments.map(_argument).join(' ')}';
+            if (line.length > 7000) {
+              throw const FormatException(
+                '自定义 ADB 命令超过 BAT 单行长度限制，请缩短命令或导出 Shell 脚本',
+              );
+            }
+            // 不经 CALL 二次展开；关闭延迟展开以保留参数中的 !。
+            body.writeln('setlocal DisableDelayedExpansion');
+            body.writeln(line);
+            body.writeln('if errorlevel 1 (endlocal & exit /b 1)');
+            body.writeln('endlocal');
           default:
             final program = OperationProgram.parse(
               node.type == OperationNodeType.recording
@@ -192,5 +216,19 @@ rmdir "!MLINK_WORK!" >nul 2>&1
 exit /b 0
 ''');
     return out.toString().replaceAll('\r\n', '\n').replaceAll('\n', '\r\n');
+  }
+
+  static String _argument(String value) {
+    if (value.contains(RegExp('["\r\n\u0000]'))) {
+      throw const FormatException(
+        '此 ADB 参数包含 BAT 不支持的嵌入引号或换行，请改用 shell 命令或导出 Shell 脚本',
+      );
+    }
+    // Windows 参数末尾的反斜杠需要加倍，避免吞掉结束引号。
+    final escaped = value.replaceAllMapped(
+      RegExp(r'(\\+)$'),
+      (match) => '${match[0]}${match[0]}',
+    );
+    return '"${escaped.replaceAll('%', '%%')}"';
   }
 }

@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:convert';
+import 'dart:io';
 
 import '../../tools/services/device_session.dart';
 import '../../tools/services/tool_cancellation.dart';
@@ -8,6 +10,8 @@ import '../../app_management/services/app_catalog_service.dart';
 import '../../app_management/services/app_state_service.dart';
 import '../operation_program.dart';
 import '../operation_workflow.dart';
+import '../operation_adb_command.dart';
+import '../../../../utils/app_output.dart';
 
 enum OperationNodeStatus { running, completed, skipped, failed, cancelled }
 
@@ -21,6 +25,45 @@ class OperationFrame {
 class OperationRunner {
   final DeviceSession session;
   const OperationRunner(this.session);
+
+  Future<void> _customAdb(OperationNode node, ToolCancellation token) async {
+    final command = session.bind([
+      'adb',
+      ...OperationAdbCommand.parse(node.adbCommand).arguments,
+    ]);
+    final result = await runToolExecutable(
+      command.first,
+      command.sublist(1),
+      cancellation: token,
+      timeout: Duration(seconds: node.timeoutSeconds),
+      stdoutEncoding: null,
+      stderrEncoding: null,
+      checkExitCode: false,
+    );
+    String output(dynamic value) {
+      final bytes = value as List<int>;
+      try {
+        return utf8.decode(bytes);
+      } on FormatException {
+        return '二进制输出（${bytes.length} 字节），请使用文件下载或截图功能保存';
+      }
+    }
+
+    final stdout = output(result.stdout), stderr = output(result.stderr);
+    appendAppOutput(
+      '${node.label} · 退出码 ${result.exitCode}\n标准输出：\n$stdout\n标准错误：\n$stderr',
+      task: '自动化 ADB',
+    );
+    if (result.exitCode != 0) {
+      throw ProcessException(
+        'adb',
+        const [],
+        '命令失败（退出码 ${result.exitCode}）\n标准输出：$stdout\n标准错误：$stderr',
+        result.exitCode,
+      );
+    }
+    token.check();
+  }
 
   Future<OperationFrame> capture(ToolCancellation token) async {
     final command = session.bind(['adb', 'exec-out', 'screencap', '-p']);
@@ -128,6 +171,8 @@ class OperationRunner {
         onNode(node.id, OperationNodeStatus.running, '正在执行：${node.label}');
         try {
           switch (node.type) {
+            case OperationNodeType.adbCommand:
+              await _customAdb(node, token);
             case OperationNodeType.openApp:
               final catalog = AppCatalogService(session);
               try {

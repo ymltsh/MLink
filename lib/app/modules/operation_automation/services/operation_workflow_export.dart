@@ -1,5 +1,6 @@
 import '../operation_program.dart';
 import '../operation_workflow.dart';
+import '../operation_adb_command.dart';
 import 'operation_workflow_batch.dart';
 
 /// 独立脚本保留节点、循环和分支；通过参数指定 ADB 和目标设备。
@@ -78,6 +79,13 @@ Invoke-Adb get-state
             out.writeln(
               '${indent}Start-Sleep -Milliseconds ${node.durationMs}',
             );
+        } else if (node.type == OperationNodeType.adbCommand) {
+          final arguments = OperationAdbCommand.parse(
+            node.adbCommand,
+          ).arguments;
+          out.writeln(
+            '${indent}Invoke-Adb ${arguments.map(_powerShellArgument).join(' ')}',
+          );
         } else if (node.type == OperationNodeType.condition) {
           out.writeln(
             "${indent}if (Test-ForegroundPackage '${node.packageName}') {",
@@ -179,6 +187,13 @@ invoke_adb get-state
             out.writeln(
               '${indent}sleep ${(node.durationMs / 1000).toStringAsFixed(3)}',
             );
+        } else if (node.type == OperationNodeType.adbCommand) {
+          final arguments = OperationAdbCommand.parse(
+            node.adbCommand,
+          ).arguments;
+          out.writeln(
+            '${indent}invoke_adb ${arguments.map(_shellArgument).join(' ')}',
+          );
         } else if (node.type == OperationNodeType.condition) {
           out.writeln(
             "${indent}if test_foreground '${node.packageName}'; then",
@@ -209,6 +224,10 @@ invoke_adb get-state
 
   static String _comment(String value) =>
       value.replaceAll(RegExp(r'[\r\n]'), ' ');
+  static String _powerShellArgument(String value) =>
+      "'${value.replaceAll("'", "''")}'";
+  static String _shellArgument(String value) =>
+      "'${value.replaceAll("'", "'\"'\"'")}'";
   static OperationProgram _program(
     OperationWorkflow workflow,
     OperationNode node,

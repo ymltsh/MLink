@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../operation_program.dart';
 import '../operation_workflow.dart';
 import '../operation_key_presets.dart';
+import '../operation_adb_command.dart';
+import '../../../../utils/app_output.dart';
 
 IconData operationNodeIcon(OperationNodeType type) => switch (type) {
   OperationNodeType.tap => Icons.touch_app_outlined,
@@ -15,6 +17,7 @@ IconData operationNodeIcon(OperationNodeType type) => switch (type) {
   OperationNodeType.condition => Icons.call_split,
   OperationNodeType.openApp => Icons.open_in_new,
   OperationNodeType.stopApp => Icons.stop_circle_outlined,
+  OperationNodeType.adbCommand => Icons.terminal,
 };
 
 class OperationNodeInspector extends StatefulWidget {
@@ -59,6 +62,8 @@ class _OperationNodeInspectorState extends State<OperationNodeInspector> {
       'repeat': '${n.repeat}',
       'text': n.text,
       'package': n.packageName,
+      'adbCommand': n.adbCommand,
+      'timeout': '${n.timeoutSeconds}',
     }.entries) {
       _fields[entry.key] = TextEditingController(text: entry.value);
     }
@@ -90,6 +95,8 @@ class _OperationNodeInspectorState extends State<OperationNodeInspector> {
         repeat: number('repeat', widget.node.repeat),
         text: _fields['text']!.text,
         packageName: _fields['package']!.text.trim(),
+        adbCommand: _fields['adbCommand']!.text,
+        timeoutSeconds: number('timeout', widget.node.timeoutSeconds),
       ),
     );
   }
@@ -98,12 +105,15 @@ class _OperationNodeInspectorState extends State<OperationNodeInspector> {
     String key,
     String label, {
     String? hint,
+    int maxLines = 1,
     String? Function(String?)? validator,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 14),
     child: TextFormField(
       controller: _fields[key],
       enabled: !widget.locked,
+      minLines: maxLines > 1 ? 3 : 1,
+      maxLines: maxLines,
       decoration: InputDecoration(
         labelText: label,
         helperText: hint,
@@ -285,6 +295,35 @@ class _OperationNodeInspectorState extends State<OperationNodeInspector> {
                     ? '请输入支持的 ASCII 文本'
                     : null,
               ),
+            if (node.type == OperationNodeType.adbCommand) ...[
+              _field(
+                'adbCommand',
+                'ADB 命令',
+                hint: '例如 shell input keyevent 26；可保留 adb 前缀，无需填写 -s',
+                maxLines: 8,
+                validator: (value) {
+                  try {
+                    OperationAdbCommand.parse(value ?? '');
+                    return null;
+                  } on FormatException catch (error) {
+                    return error.message;
+                  }
+                },
+              ),
+              _number('timeout', '超时时间（秒）', 1, 600),
+              const Text(
+                '命令绑定工作流的执行设备。shell 后的内容在目标 Android 上执行；其余子命令按独立参数传入 ADB，带空格的参数请加引号。',
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '输出和退出码写入自动化日志；失败或超时会停止工作流。读取日志可用 logcat -d，交互式终端不受支持。Android 仅支持内置 ADB 协议已实现的子命令。',
+              ),
+              TextButton.icon(
+                onPressed: requestLogPanel,
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('查看命令日志'),
+              ),
+            ],
             if (node.type == OperationNodeType.wait)
               _number('duration', '等待时间（毫秒）', 0, 600000),
             if (node.type == OperationNodeType.loop) ...[
