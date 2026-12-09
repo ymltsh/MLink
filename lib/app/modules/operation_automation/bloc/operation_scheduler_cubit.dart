@@ -28,6 +28,8 @@ class OperationSchedulerCubit extends Cubit<OperationSchedulerState> {
   Timer? _timer;
   Future<void> _queue = Future.value();
   bool _checking = false;
+  bool _foreground = true;
+  DateTime? _foregroundSince;
   OperationSchedulerCubit({
     required this.canRun,
     required this.run,
@@ -36,6 +38,14 @@ class OperationSchedulerCubit extends Cubit<OperationSchedulerState> {
   }) : super(const OperationSchedulerState());
 
   bool get hasEnabledTasks => state.tasks.any((task) => task.enabled);
+
+  /// 手机端回到前台时，不补跑系统暂停调度期间已经到时的任务。
+  void setForeground(bool foreground) {
+    if (_foreground == foreground || isClosed) return;
+    _foreground = foreground;
+    if (foreground) _foregroundSince = DateTime.now();
+    unawaited(_checkDue());
+  }
 
   Future<bool> _transaction(Future<void> Function() action) {
     final result = Completer<bool>();
@@ -164,6 +174,10 @@ class OperationSchedulerCubit extends Cubit<OperationSchedulerState> {
         final tasks = List<OperationSchedule>.of(state.tasks);
         OperationSchedule? start;
         for (final task in due) {
+          final background =
+              !_foreground ||
+              (_foregroundSince != null &&
+                  task.nextRun.isBefore(_foregroundSince!));
           final late =
               now.difference(task.nextRun) > const Duration(minutes: 1);
           final busy = start != null || state.activeId != null || !canRun();
@@ -172,17 +186,19 @@ class OperationSchedulerCubit extends Cubit<OperationSchedulerState> {
               .copyWith(
                 outcome: late
                     ? OperationScheduleOutcome.missed
-                    : busy
+                    : background || busy
                     ? OperationScheduleOutcome.skipped
                     : OperationScheduleOutcome.running,
                 lastMessage: late
                     ? '错过执行时间，未补跑'
+                    : background
+                    ? '应用不在前台时到达执行时间，已跳过'
                     : busy
                     ? '到时有自动化、录制或刷机任务，已跳过'
                     : '正在执行',
               );
           tasks[tasks.indexWhere((value) => value.id == task.id)] = updated;
-          if (!late && !busy) start = updated;
+          if (!late && !background && !busy) start = updated;
         }
         // 先记录本次触发并推进下一时间，异常退出后不会重复发送设备操作。
         await _save(tasks, activeId: start?.id);
@@ -194,9 +210,15 @@ class OperationSchedulerCubit extends Cubit<OperationSchedulerState> {
   }
 
   Future<void> _execute(OperationSchedule task) async {
+    // 保存触发记录期间可能切入系统文件选择器或退到后台，执行前再检查一次。
+    final background =
+        !_foreground ||
+        (_foregroundSince != null && task.lastRun!.isBefore(_foregroundSince!));
     ScheduleRunResult result;
     try {
-      result = await run(task.workflow, task.serial);
+      result = background
+          ? const ScheduleRunResult(false, '应用已退到后台，已跳过本次执行')
+          : await run(task.workflow, task.serial);
     } catch (e, stack) {
       final error = reportOperationError(
         e,
@@ -212,7 +234,9 @@ class OperationSchedulerCubit extends Cubit<OperationSchedulerState> {
           .map(
             (value) => value.id == task.id
                 ? value.copyWith(
-                    outcome: result.success
+                    outcome: background
+                        ? OperationScheduleOutcome.skipped
+                        : result.success
                         ? OperationScheduleOutcome.completed
                         : OperationScheduleOutcome.failed,
                     lastMessage: result.message,

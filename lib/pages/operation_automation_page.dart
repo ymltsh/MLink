@@ -1,9 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -13,10 +10,12 @@ import '../app/modules/operation_automation/widgets/operation_schedule_dialog.da
 import '../app/modules/operation_automation/operation_workflow.dart';
 import '../app/modules/operation_automation/services/operation_runner.dart';
 import '../app/modules/operation_automation/services/operation_workflow_export.dart';
+import '../app/modules/operation_automation/services/operation_workflow_files.dart';
 import '../app/modules/operation_automation/widgets/operation_node_inspector.dart';
 import '../app/modules/operation_automation/widgets/operation_recording_dialog.dart';
 import '../app/modules/operation_automation/widgets/operation_error_notice.dart';
 import '../app/modules/operation_automation/widgets/operation_app_picker.dart';
+import '../app/modules/operation_automation/widgets/operation_action_bar.dart';
 import '../app/modules/tools/services/device_session.dart';
 
 class _WorkflowDrag {
@@ -92,16 +91,8 @@ class _OperationAutomationPageState extends State<OperationAutomationPage> {
 
   Future<void> _open() async {
     try {
-      final files = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['mlink', 'json'],
-      );
-      if (files == null || !mounted || !_editable) return;
-      final path = files.files.single.path;
-      if (path == null) return;
-      final file = File(path);
-      if (await file.length() > 2000000) throw const FormatException('工作流文件过大');
-      final workflow = OperationWorkflow.decode(await file.readAsString());
+      final workflow = await OperationWorkflowFiles.open();
+      if (workflow == null || !mounted || !_editable) return;
       if (!mounted ||
           !_editable ||
           !await _confirmReplace() ||
@@ -122,17 +113,13 @@ class _OperationAutomationPageState extends State<OperationAutomationPage> {
     if (!_valid) return;
     final snapshot = _controller.state.workflow;
     try {
-      final path = await FilePicker.platform.saveFile(
-        dialogTitle: '保存工作流',
+      final saved = await OperationWorkflowFiles.saveText(
+        title: '保存工作流',
         fileName: 'workflow.mlink',
-        type: FileType.custom,
-        allowedExtensions: ['mlink'],
+        extension: 'mlink',
+        content: snapshot.encode(),
       );
-      if (path == null || !mounted) return;
-      await File(
-        path,
-      ).writeAsString(snapshot.encode(), encoding: utf8, flush: true);
-      if (mounted) _controller.markSaved(snapshot);
+      if (saved && mounted) _controller.markSaved(snapshot);
     } catch (e) {
       if (mounted) _controller.message('保存失败：$e', error: true);
     }
@@ -145,14 +132,13 @@ class _OperationAutomationPageState extends State<OperationAutomationPage> {
       final content = extension == 'bat'
           ? OperationWorkflowExport.batch(workflow)
           : OperationWorkflowExport.shell(workflow);
-      final path = await FilePicker.platform.saveFile(
-        dialogTitle: '导出独立脚本',
+      final saved = await OperationWorkflowFiles.saveText(
+        title: '导出独立脚本',
         fileName: 'workflow.$extension',
-        type: FileType.custom,
-        allowedExtensions: [extension],
+        extension: extension,
+        content: content,
       );
-      if (path == null || !mounted) return;
-      await File(path).writeAsString(content, encoding: utf8, flush: true);
+      if (!saved || !mounted) return;
       if (mounted)
         _controller.message('脚本已导出；运行前请确认设备方向与尺寸。工作流结构请另存为 .mlink 文件');
     } catch (e) {
@@ -394,6 +380,31 @@ class _OperationAutomationPageState extends State<OperationAutomationPage> {
               : Theme.of(context).colorScheme.outlineVariant,
       };
 
+  Widget _draggable({
+    required _WorkflowDrag data,
+    required Widget feedback,
+    required Widget child,
+    Widget? childWhenDragging,
+    bool enabled = true,
+  }) {
+    if (Theme.of(context).platform == TargetPlatform.android) {
+      return LongPressDraggable<_WorkflowDrag>(
+        data: data,
+        maxSimultaneousDrags: enabled ? 1 : 0,
+        feedback: feedback,
+        childWhenDragging: childWhenDragging,
+        child: child,
+      );
+    }
+    return Draggable<_WorkflowDrag>(
+      data: data,
+      maxSimultaneousDrags: enabled ? 1 : 0,
+      feedback: feedback,
+      childWhenDragging: childWhenDragging,
+      child: child,
+    );
+  }
+
   Widget _node(OperationNode node, OperationAutomationState state) {
     final colors = Theme.of(context).colorScheme;
     final status = state.results[node.id];
@@ -404,7 +415,7 @@ class _OperationAutomationPageState extends State<OperationAutomationPage> {
       child: Icon(Icons.drag_indicator, size: 20),
     );
     if (_editable && _valid)
-      handle = Draggable<_WorkflowDrag>(
+      handle = _draggable(
         data: _WorkflowDrag.node(node.id),
         feedback: Material(
           elevation: 8,
@@ -861,9 +872,9 @@ class _OperationAutomationPageState extends State<OperationAutomationPage> {
               onTap: () => _controller.insertAfterSelection(type),
             ),
           );
-    return Draggable<_WorkflowDrag>(
+    return _draggable(
       data: _WorkflowDrag.library(type),
-      maxSimultaneousDrags: enabled ? 1 : 0,
+      enabled: enabled,
       feedback: Material(
         elevation: 8,
         borderRadius: BorderRadius.circular(12),
@@ -879,7 +890,9 @@ class _OperationAutomationPageState extends State<OperationAutomationPage> {
           ),
         ),
       ),
-      child: Tooltip(message: '点击添加到选中节点之后，或拖动到画布中的 ＋', child: child),
+      child: Theme.of(context).platform == TargetPlatform.android
+          ? child
+          : Tooltip(message: '点击添加到选中节点之后，或拖动到画布中的 ＋', child: child),
     );
   }
 
@@ -907,7 +920,12 @@ class _OperationAutomationPageState extends State<OperationAutomationPage> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('节点库 · 点击添加或拖入画布', style: Theme.of(context).textTheme.labelLarge),
+        Text(
+          Theme.of(context).platform == TargetPlatform.android
+              ? '节点库 · 点击添加，长按拖入画布'
+              : '节点库 · 点击添加或拖入画布',
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
         const SizedBox(height: 6),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -1000,7 +1018,7 @@ class _OperationAutomationPageState extends State<OperationAutomationPage> {
     if (!_valid) return '请先修正节点参数';
     if (widget.blocked) return '刷机任务期间不能执行自动化';
     if (widget.session.serial == null)
-      return '尚未选择执行设备。请在左下角设备选择器中选择已连接并授权的设备，再运行工作流。';
+      return '尚未选择执行设备。请在设备选择器中选择已连接并授权的设备；窄屏可先打开导航菜单。';
     if (!state.workflow.nodes.any((node) => node.enabled)) return '请先添加并启用节点';
     return '从开始节点执行整个工作流';
   }
@@ -1056,168 +1074,170 @@ class _OperationAutomationPageState extends State<OperationAutomationPage> {
     BuildContext context,
   ) => BlocBuilder<OperationAutomationCubit, OperationAutomationState>(
     bloc: _controller,
-    builder: (context, state) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                '${state.workflow.name}${state.dirty ? ' *' : ''}',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              TextButton.icon(
-                onPressed: _editable && _valid ? _configure : null,
-                icon: const Icon(Icons.tune, size: 18),
-                label: Text(
-                  '${state.workflow.width} × ${state.workflow.height}',
+    builder: (context, state) => OperationViewport(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+            child: OperationActionBar(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                Text(
+                  '${state.workflow.name}${state.dirty ? ' *' : ''}',
+                  style: Theme.of(context).textTheme.titleLarge,
                 ),
-              ),
-              OutlinedButton.icon(
-                onPressed: _editable ? _new : null,
-                icon: const Icon(Icons.add),
-                label: const Text('新建'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _editable ? _open : null,
-                icon: const Icon(Icons.folder_open),
-                label: const Text('打开'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _valid ? _save : null,
-                icon: const Icon(Icons.save_outlined),
-                label: const Text('保存'),
-              ),
-              PopupMenuButton<String>(
-                enabled:
-                    _valid && state.workflow.nodes.any((node) => node.enabled),
-                tooltip: '导出独立脚本',
-                onSelected: _export,
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'bat', child: Text('Windows BAT 批处理')),
-                  PopupMenuItem(
-                    value: 'sh',
-                    child: Text('Linux / macOS Shell'),
-                  ),
-                ],
-                child: const Padding(
-                  padding: EdgeInsets.all(10),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.file_upload_outlined),
-                      SizedBox(width: 6),
-                      Text('导出'),
-                    ],
+                TextButton.icon(
+                  onPressed: _editable && _valid ? _configure : null,
+                  icon: const Icon(Icons.tune, size: 18),
+                  label: Text(
+                    '${state.workflow.width} × ${state.workflow.height}',
                   ),
                 ),
-              ),
-              _scheduleButton(state),
-              _runButton(state),
-              OutlinedButton.icon(
-                onPressed: state.running ? _controller.stop : null,
-                icon: const Icon(Icons.stop),
-                label: const Text('停止'),
-              ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-          child: Text(
-            '${state.workflow.nodeCount} 个节点 · ${state.running ? '运行目标：${state.runningSerial}' : '执行设备：${widget.session.serial ?? '未选择（请在左下角选择设备）'}'}'
-            '${widget.blocked ? ' · 刷机任务期间暂停执行，仍可编辑' : ''}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-        ),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth >= 900)
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(
-                      width: constraints.maxWidth >= 1180 ? 210 : 184,
-                      child: _palette(),
-                    ),
-                    const VerticalDivider(width: 1),
-                    Expanded(child: _canvas(state)),
-                    const VerticalDivider(width: 1),
-                    SizedBox(
-                      width: constraints.maxWidth >= 1180 ? 300 : 270,
-                      child: _inspectorPanel(state),
+                OutlinedButton.icon(
+                  onPressed: _editable ? _new : null,
+                  icon: const Icon(Icons.add),
+                  label: const Text('新建'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _editable ? _open : null,
+                  icon: const Icon(Icons.folder_open),
+                  label: const Text('打开'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _valid ? _save : null,
+                  icon: const Icon(Icons.save_outlined),
+                  label: const Text('保存'),
+                ),
+                PopupMenuButton<String>(
+                  enabled:
+                      _valid &&
+                      state.workflow.nodes.any((node) => node.enabled),
+                  tooltip: '导出独立脚本',
+                  onSelected: _export,
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'bat', child: Text('Windows BAT 批处理')),
+                    PopupMenuItem(
+                      value: 'sh',
+                      child: Text('Linux / macOS Shell'),
                     ),
                   ],
-                );
-              return DefaultTabController(
-                length: 2,
-                child: Column(
-                  children: [
-                    _compactPalette(),
-                    Row(
+                  child: const Padding(
+                    padding: EdgeInsets.all(10),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Expanded(
-                          child: TabBar(
-                            tabs: [
-                              Tab(text: '流程画布'),
-                              Tab(text: '节点属性'),
-                            ],
-                          ),
-                        ),
-                        _addMenu(
-                          child: const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: Icon(Icons.add_circle_outline),
-                          ),
-                        ),
+                        Icon(Icons.file_upload_outlined),
+                        SizedBox(width: 6),
+                        Text('导出'),
                       ],
                     ),
-                    Expanded(
-                      child: TabBarView(
-                        children: [_canvas(state), _inspectorPanel(state)],
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              );
-            },
-          ),
-        ),
-        if (state.error && state.failure != null)
-          OperationErrorNotice(error: state.failure!)
-        else
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-            color: state.error
-                ? Theme.of(context).colorScheme.errorContainer
-                : Theme.of(context).colorScheme.surfaceContainer,
-            child: Row(
-              children: [
-                if (state.running)
-                  const Padding(
-                    padding: EdgeInsets.only(right: 10),
-                    child: SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-                Expanded(
-                  child: Text(
-                    _valid ? state.status : '节点参数尚未填写完整，请修正后继续',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                _scheduleButton(state),
+                _runButton(state),
+                OutlinedButton.icon(
+                  onPressed: state.running ? _controller.stop : null,
+                  icon: const Icon(Icons.stop),
+                  label: const Text('停止'),
                 ),
               ],
             ),
           ),
-      ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+            child: Text(
+              '${state.workflow.nodeCount} 个节点 · ${state.running ? '运行目标：${state.runningSerial}' : '执行设备：${widget.session.serial ?? '未选择（请从导航栏选择设备）'}'}'
+              '${widget.blocked ? ' · 刷机任务期间暂停执行，仍可编辑' : ''}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth >= 900)
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: constraints.maxWidth >= 1180 ? 210 : 184,
+                        child: _palette(),
+                      ),
+                      const VerticalDivider(width: 1),
+                      Expanded(child: _canvas(state)),
+                      const VerticalDivider(width: 1),
+                      SizedBox(
+                        width: constraints.maxWidth >= 1180 ? 300 : 270,
+                        child: _inspectorPanel(state),
+                      ),
+                    ],
+                  );
+                return DefaultTabController(
+                  length: 2,
+                  child: Column(
+                    children: [
+                      _compactPalette(),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: TabBar(
+                              tabs: [
+                                Tab(text: '流程画布'),
+                                Tab(text: '节点属性'),
+                              ],
+                            ),
+                          ),
+                          _addMenu(
+                            child: const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: Icon(Icons.add_circle_outline),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Expanded(
+                        child: TabBarView(
+                          children: [_canvas(state), _inspectorPanel(state)],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          if (state.error && state.failure != null)
+            OperationErrorNotice(error: state.failure!)
+          else
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              color: state.error
+                  ? Theme.of(context).colorScheme.errorContainer
+                  : Theme.of(context).colorScheme.surfaceContainer,
+              child: Row(
+                children: [
+                  if (state.running)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 10),
+                      child: SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  Expanded(
+                    child: Text(
+                      _valid ? state.status : '节点参数尚未填写完整，请修正后继续',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
     ),
   );
 }

@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../enums/page_category2.dart';
@@ -7,6 +6,7 @@ import '../../utils/app_output.dart';
 import '../modules/device_connection/bloc/device_connection_cubit.dart';
 import '../widgets/workspace_components.dart';
 import '../widgets/app_logo.dart';
+import '../modules/operation_automation/operation_platform.dart';
 
 class WorkspaceShell extends StatefulWidget {
   final PageCategory selected;
@@ -104,7 +104,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   static final _pages = [
     PageCategory.deviceConnection,
     PageCategory.screenMirroring,
-    if (Platform.isWindows) PageCategory.operationAutomation,
+    if (supportsOperationAutomation) PageCategory.operationAutomation,
     PageCategory.fileManager,
     PageCategory.appManagement,
     PageCategory.superScreenshot,

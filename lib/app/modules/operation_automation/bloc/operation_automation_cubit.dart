@@ -66,11 +66,19 @@ class OperationAutomationCubit extends Cubit<OperationAutomationState> {
   ToolCancellation? _job;
   bool _blocked = false;
   int _recordingWindows = 0;
+  bool get recordingActive => _recordingWindows > 0;
   bool get canRunScheduled =>
       !isClosed && !_blocked && !state.running && _recordingWindows == 0;
-  void holdRecording() => _recordingWindows++;
+  void holdRecording() {
+    if (isClosed) return;
+    _recordingWindows++;
+    emit(state.copyWith());
+  }
+
   void releaseRecording() {
-    if (_recordingWindows > 0) _recordingWindows--;
+    if (_recordingWindows == 0) return;
+    _recordingWindows--;
+    if (!isClosed) emit(state.copyWith());
   }
 
   OperationAutomationCubit() : super(const OperationAutomationState());

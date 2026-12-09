@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -9,7 +8,9 @@ import '../bloc/operation_scheduler_cubit.dart';
 import '../operation_schedule.dart';
 import '../operation_workflow.dart';
 import '../services/operation_error.dart';
+import '../services/operation_workflow_files.dart';
 import 'operation_error_notice.dart';
+import 'operation_action_bar.dart';
 
 class OperationScheduleDialog extends StatelessWidget {
   final OperationSchedulerCubit controller;
@@ -61,19 +62,21 @@ class OperationScheduleDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: const Text('工作流定时任务'),
+    insetPadding: const EdgeInsets.all(16),
     content: SizedBox(
       width: 800,
       height: math.min(600, MediaQuery.sizeOf(context).height * .7),
       child: BlocBuilder<OperationSchedulerCubit, OperationSchedulerState>(
         bloc: controller,
-        builder: (context, state) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        builder: (context, state) => ListView(
           children: [
-            const Text(
-              '使用本机时间，需保持妙联打开、电脑唤醒和设备连接。任务固定使用创建时的工作流快照及目标设备；错过时间不补跑，忙时跳过。',
+            Text(
+              Platform.isAndroid
+                  ? '使用本机时间，需保持妙联在前台、控制端唤醒和目标设备连接。后台或关闭期间错过的时间不补跑，忙时跳过。任务固定工作流快照及目标设备。'
+                  : '使用本机时间，需保持妙联打开、电脑唤醒和设备连接。任务固定使用创建时的工作流快照及目标设备；错过时间不补跑，忙时跳过。',
             ),
             const SizedBox(height: 12),
-            Wrap(
+            OperationActionBar(
               spacing: 8,
               runSpacing: 8,
               children: [
@@ -102,112 +105,109 @@ class OperationScheduleDialog extends StatelessWidget {
                 child: OperationErrorNotice(error: state.error!),
               ),
             const SizedBox(height: 10),
-            Expanded(
-              child: !state.ready && state.error == null
-                  ? const Center(child: CircularProgressIndicator())
-                  : state.tasks.isEmpty
-                  ? const Center(child: Text('暂无定时任务，可使用当前工作流或选择已保存的工作流文件创建。'))
-                  : ListView.builder(
-                      itemCount: state.tasks.length,
-                      itemBuilder: (context, index) {
-                        final task = state.tasks[index];
-                        final active = state.activeId == task.id;
-                        final ended =
-                            task.repeat == OperationScheduleRepeat.once &&
-                            task.outcome != OperationScheduleOutcome.none;
-                        final next = task.enabled
-                            ? '下次：${operationScheduleTime(task.nextRun)}'
-                            : ended
-                            ? '单次计划已结束'
-                            : '已暂停';
-                        return Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(
-                                      active
-                                          ? Icons.play_circle_outline
-                                          : Icons.schedule,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        task.name,
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.titleSmall,
-                                      ),
-                                    ),
-                                    Switch(
-                                      value: task.enabled,
-                                      onChanged: active
-                                          ? null
-                                          : (v) =>
-                                                controller.enable(task.id, v),
-                                    ),
-                                    PopupMenuButton<String>(
-                                      enabled: !active,
-                                      onSelected: (value) {
-                                        if (value == 'edit') {
-                                          _edit(context, task: task);
-                                        } else {
-                                          _remove(context, task);
-                                        }
-                                      },
-                                      itemBuilder: (_) => const [
-                                        PopupMenuItem(
-                                          value: 'edit',
-                                          child: Text('编辑任务'),
-                                        ),
-                                        PopupMenuItem(
-                                          value: 'delete',
-                                          child: Text('删除任务'),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                                Text(
-                                  '工作流：${task.workflow.name} · ${task.workflow.nodeCount} 个节点\n设备：${task.serial}\n${task.repeat.label} · $next',
-                                ),
-                                if (task.lastMessage.isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 6),
+            !state.ready && state.error == null
+                ? const Center(child: CircularProgressIndicator())
+                : state.tasks.isEmpty
+                ? const Center(child: Text('暂无定时任务，可使用当前工作流或选择已保存的工作流文件创建。'))
+                : ListView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: state.tasks.length,
+                    itemBuilder: (context, index) {
+                      final task = state.tasks[index];
+                      final active = state.activeId == task.id;
+                      final ended =
+                          task.repeat == OperationScheduleRepeat.once &&
+                          task.outcome != OperationScheduleOutcome.none;
+                      final next = task.enabled
+                          ? '下次：${operationScheduleTime(task.nextRun)}'
+                          : ended
+                          ? '单次计划已结束'
+                          : '已暂停';
+                      return Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    active
+                                        ? Icons.play_circle_outline
+                                        : Icons.schedule,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
                                     child: Text(
-                                      '${task.lastRun == null ? '' : '${operationScheduleTime(task.lastRun!)} · '}${task.lastMessage}',
-                                      maxLines: 3,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color:
-                                            task.outcome ==
-                                                OperationScheduleOutcome.failed
-                                            ? Theme.of(
-                                                context,
-                                              ).colorScheme.error
-                                            : null,
+                                      task.name,
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.titleSmall,
+                                    ),
+                                  ),
+                                  Switch(
+                                    value: task.enabled,
+                                    onChanged: active
+                                        ? null
+                                        : (v) => controller.enable(task.id, v),
+                                  ),
+                                  PopupMenuButton<String>(
+                                    enabled: !active,
+                                    onSelected: (value) {
+                                      if (value == 'edit') {
+                                        _edit(context, task: task);
+                                      } else {
+                                        _remove(context, task);
+                                      }
+                                    },
+                                    itemBuilder: (_) => const [
+                                      PopupMenuItem(
+                                        value: 'edit',
+                                        child: Text('编辑任务'),
                                       ),
+                                      PopupMenuItem(
+                                        value: 'delete',
+                                        child: Text('删除任务'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              Text(
+                                '工作流：${task.workflow.name} · ${task.workflow.nodeCount} 个节点\n设备：${task.serial}\n${task.repeat.label} · $next',
+                              ),
+                              if (task.lastMessage.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Text(
+                                    '${task.lastRun == null ? '' : '${operationScheduleTime(task.lastRun!)} · '}${task.lastMessage}',
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color:
+                                          task.outcome ==
+                                              OperationScheduleOutcome.failed
+                                          ? Theme.of(context).colorScheme.error
+                                          : null,
                                     ),
                                   ),
-                                if (active)
-                                  Align(
-                                    alignment: Alignment.centerRight,
-                                    child: TextButton.icon(
-                                      onPressed: controller.stop,
-                                      icon: const Icon(Icons.stop),
-                                      label: const Text('停止当前执行'),
-                                    ),
+                                ),
+                              if (active)
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton.icon(
+                                    onPressed: controller.stop,
+                                    icon: const Icon(Icons.stop),
+                                    label: const Text('停止当前执行'),
                                   ),
-                              ],
-                            ),
+                                ),
+                            ],
                           ),
-                        );
-                      },
-                    ),
-            ),
+                        ),
+                      );
+                    },
+                  ),
           ],
         ),
       ),
@@ -274,15 +274,8 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
 
   Future<void> _chooseWorkflow() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['mlink', 'json'],
-      );
-      if (result == null || !mounted || result.files.single.path == null)
-        return;
-      final file = File(result.files.single.path!);
-      if (await file.length() > 2000000) throw const FormatException('工作流文件过大');
-      final workflow = OperationWorkflow.decode(await file.readAsString());
+      final workflow = await OperationWorkflowFiles.open();
+      if (workflow == null || !mounted) return;
       workflow.validate();
       if (mounted)
         setState(() {

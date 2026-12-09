@@ -16,7 +16,7 @@ GitHub 仓库的 **Actions → Linux build → Run workflow** 可构建 Linux x6
 
 需要安装桌面 PolicyKit 授权工具 `pkexec` 及授权代理。若无授权框，可按“详细信息”中的安装命令在终端手动安装，再点击“检查环境”。妙联不读取或保存 root 密码，也不会以 root 身份运行普通 ADB、投屏和 Fastboot 操作。工具按绝对路径解析，scrcpy 的 ADB 路径仅设置在子进程环境中，不修改系统 PATH。USB 访问权限仍按发行版的 udev 规则和设备授权设置。
 
-Windows 专用自动化页面当前不在 Linux 导航中显示。
+Linux 提供与 Windows 相同的节点工作流、录制重放、打开 / 结束应用、设备按键及定时任务，详见 [操作自动化](AUTOMATION.md)。定时执行需保持妙联打开、电脑唤醒及目标设备连接；关闭窗口时会提醒运行中的任务、未保存的工作流和启用的定时任务。独立脚本可导出为 `.sh`。
 
 本地构建可先安装同样的 Linux 桌面依赖和 Flutter，再执行：
 

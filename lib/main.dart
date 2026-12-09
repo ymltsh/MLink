@@ -26,6 +26,7 @@ import 'pages/screenshot_page.dart';
 import 'pages/operation_automation_page.dart';
 import 'app/modules/operation_automation/bloc/operation_automation_cubit.dart';
 import 'app/modules/operation_automation/bloc/operation_scheduler_cubit.dart';
+import 'app/modules/operation_automation/operation_platform.dart';
 import 'app/modules/tools/services/device_session.dart';
 import 'package:adb_tool/utils/app_output.dart';
 import 'pages/device_operations_page.dart'; // 添加设备操作页面的导入
@@ -92,7 +93,7 @@ class AdbHomePage extends StatefulWidget {
   State<AdbHomePage> createState() => _AdbHomePageState();
 }
 
-class _AdbHomePageState extends State<AdbHomePage> {
+class _AdbHomePageState extends State<AdbHomePage> with WidgetsBindingObserver {
   // 状态变量
   page_category.PageCategory _selectedCategory =
       page_category.PageCategory.deviceConnection;
@@ -112,11 +113,13 @@ class _AdbHomePageState extends State<AdbHomePage> {
   bool get _hasProtectedWork =>
       _flashRunning ||
       _automation.state.running ||
+      _automation.recordingActive ||
       _automation.state.dirty ||
       _scheduler.hasEnabledTasks;
   bool _flashRunning = false;
   String _flashLabel = '';
   static const _windowGuard = MethodChannel('mlink/window_guard');
+  bool get _hasWindowGuard => Platform.isWindows || Platform.isLinux;
   bool _exitPrompt = false;
   String? _mirrorDevice;
   final scanRangeController = TextEditingController();
@@ -161,6 +164,7 @@ class _AdbHomePageState extends State<AdbHomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _commands =
         widget.commands ?? widget.devices?.commands ?? const CommandRunner();
     _devices = widget.devices ?? DeviceConnectionCubit(commands: _commands);
@@ -186,14 +190,20 @@ class _AdbHomePageState extends State<AdbHomePage> {
         _syncWindowProtection();
       }
     });
-    if (Platform.isWindows) unawaited(_scheduler.initialize());
+    if (Platform.isAndroid) {
+      _scheduler.setForeground(
+        WidgetsBinding.instance.lifecycleState == null ||
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+      );
+    }
+    if (supportsOperationAutomation) unawaited(_scheduler.initialize());
     _automationSubscription = _automation.stream.listen((_) {
       if (mounted) {
         setState(() {});
         _syncWindowProtection();
       }
     });
-    if (Platform.isWindows) {
+    if (_hasWindowGuard) {
       _windowGuard.setMethodCallHandler((call) async {
         if (call.method == 'requestClose' &&
             await _confirmTaskExit() &&
@@ -274,8 +284,16 @@ class _AdbHomePageState extends State<AdbHomePage> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (Platform.isAndroid) {
+      _scheduler.setForeground(state == AppLifecycleState.resumed);
+    }
+  }
+
+  @override
   void dispose() {
-    if (Platform.isWindows) _windowGuard.setMethodCallHandler(null);
+    WidgetsBinding.instance.removeObserver(this);
+    if (_hasWindowGuard) _windowGuard.setMethodCallHandler(null);
     _mirrorDraft.dispose();
     _lifetime.cancel();
     unawaited(_flashingSubscription?.cancel());
@@ -511,7 +529,7 @@ class _AdbHomePageState extends State<AdbHomePage> {
   }
 
   void _syncWindowProtection() {
-    if (!Platform.isWindows || _windowProtected == _hasProtectedWork) return;
+    if (!_hasWindowGuard || _windowProtected == _hasProtectedWork) return;
     _windowProtected = _hasProtectedWork;
     unawaited(
       _windowGuard
@@ -533,6 +551,8 @@ class _AdbHomePageState extends State<AdbHomePage> {
                 ? '刷机任务仍在运行'
                 : _automation.state.running
                 ? '自动化工作流仍在运行'
+                : _automation.recordingActive
+                ? '录制窗口仍在打开'
                 : _automation.state.dirty
                 ? '工作流尚未保存'
                 : '仍有定时任务等待执行',
@@ -541,6 +561,7 @@ class _AdbHomePageState extends State<AdbHomePage> {
             _flashRunning
                 ? '退出会停止当前客户端，不能撤销已执行的命令。刷写或安装期间中断可能导致设备无法启动。是否停止任务并退出？'
                 : '${_automation.state.running ? '退出会停止后续节点，已发送的设备操作无法撤回。' : ''}'
+                      '${_automation.recordingActive ? '退出会停止录制，尚未保存到节点的片段修改会丢失。' : ''}'
                       '${_automation.state.dirty ? '工作流尚未保存，退出会丢失修改。' : ''}'
                       '${_scheduler.hasEnabledTasks ? '定时任务已保存在本机，但关闭妙联后不会执行，错过的时间不会补跑。' : ''}是否退出？',
           ),
@@ -723,7 +744,7 @@ class _AdbHomePageState extends State<AdbHomePage> {
         );
 
       case page_category.PageCategory.operationAutomation:
-        if (!Platform.isWindows) return const SizedBox.shrink();
+        if (!supportsOperationAutomation) return const SizedBox.shrink();
         return OperationAutomationPage(
           controller: _automation,
           scheduler: _scheduler,

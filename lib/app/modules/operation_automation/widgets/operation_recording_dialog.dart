@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'operation_action_bar.dart';
 
 import '../../tools/services/device_session.dart';
 import '../../tools/services/tool_cancellation.dart';
@@ -568,11 +569,15 @@ class _OperationRecordingDialogState extends State<OperationRecordingDialog> {
                               ),
                             );
                           },
-                          child: Image.memory(
-                            frame.bytes,
-                            fit: BoxFit.fill,
-                            gaplessPlayback: true,
-                            filterQuality: FilterQuality.low,
+                          child: GestureDetector(
+                            // 预览内拖动操作目标设备，避免同时滚动外层窗口或切换标签。
+                            onPanUpdate: (_) {},
+                            child: Image.memory(
+                              frame.bytes,
+                              fit: BoxFit.fill,
+                              gaplessPlayback: true,
+                              filterQuality: FilterQuality.low,
+                            ),
                           ),
                         );
                       },
@@ -580,7 +585,7 @@ class _OperationRecordingDialogState extends State<OperationRecordingDialog> {
                   ),
                 ),
         ),
-        Wrap(
+        OperationActionBar(
           spacing: 6,
           children: [
             for (final entry in const {'返回': 4, '主页': 3, '最近任务': 187}.entries)
@@ -679,132 +684,142 @@ class _OperationRecordingDialogState extends State<OperationRecordingDialog> {
       if (!didPop) unawaited(_close());
     },
     child: Dialog(
-      insetPadding: const EdgeInsets.all(24),
+      insetPadding: EdgeInsets.all(
+        MediaQuery.sizeOf(context).width < 600 ? 8 : 24,
+      ),
       child: SizedBox(
         width: 1120,
         height: math.min(760, MediaQuery.sizeOf(context).height - 48),
         child: Padding(
           padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '录制片段 · ${widget.session.serial}',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 6),
-              const Text('预览为定时 ADB 截图。仅记录本窗口内的操作；外部投屏和手机上的操作不会被录入。'),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  FilledButton.icon(
-                    onPressed: _canOperate && !_recording
-                        ? _startRecording
-                        : null,
-                    icon: const Icon(Icons.fiber_manual_record, size: 16),
-                    label: Text(_steps.isEmpty ? '开始录制' : '追加录制'),
-                  ),
-                  OutlinedButton(
-                    onPressed: _recording && !_busy
-                        ? () => setState(() {
-                            _recording = false;
-                            _status = '录制已停止';
-                          })
-                        : null,
-                    child: const Text('停止录制'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _idle && _steps.isNotEmpty ? _play : null,
-                    icon: const Icon(Icons.play_arrow),
-                    label: const Text('试运行片段'),
-                  ),
-                  OutlinedButton(
-                    onPressed: _busy || _playing ? () => _job?.cancel() : null,
-                    child: const Text('停止操作'),
-                  ),
-                  IconButton(
-                    tooltip: '刷新画面',
-                    onPressed: !_capturing ? () => _refresh() : null,
-                    icon: const Icon(Icons.refresh),
-                  ),
-                  IconButton(
-                    tooltip: '清空并重录',
-                    onPressed: _idle && _steps.isNotEmpty ? _clear : null,
-                    icon: const Icon(Icons.delete_sweep_outlined),
-                  ),
-                ],
-              ),
-              if (_failure != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: OperationErrorNotice(error: _failure!),
-                )
-              else
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Text(
-                    _status,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+          child: OperationViewport(
+            minHeight: 540,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '录制片段 · ${widget.session.serial}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleLarge,
                 ),
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) => constraints.maxWidth >= 720
-                      ? Row(
-                          children: [
-                            Expanded(child: _preview()),
-                            const VerticalDivider(width: 24),
-                            SizedBox(width: 340, child: _stepList()),
-                          ],
-                        )
-                      : DefaultTabController(
-                          length: 2,
-                          child: Column(
+                const SizedBox(height: 6),
+                const Text('预览为定时 ADB 截图。仅记录本窗口内的操作；外部投屏和手机上的操作不会被录入。'),
+                const SizedBox(height: 12),
+                OperationActionBar(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _canOperate && !_recording
+                          ? _startRecording
+                          : null,
+                      icon: const Icon(Icons.fiber_manual_record, size: 16),
+                      label: Text(_steps.isEmpty ? '开始录制' : '追加录制'),
+                    ),
+                    OutlinedButton(
+                      onPressed: _recording && !_busy
+                          ? () => setState(() {
+                              _recording = false;
+                              _status = '录制已停止';
+                            })
+                          : null,
+                      child: const Text('停止录制'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _idle && _steps.isNotEmpty ? _play : null,
+                      icon: const Icon(Icons.play_arrow),
+                      label: const Text('试运行片段'),
+                    ),
+                    OutlinedButton(
+                      onPressed: _busy || _playing
+                          ? () => _job?.cancel()
+                          : null,
+                      child: const Text('停止操作'),
+                    ),
+                    IconButton(
+                      tooltip: '刷新画面',
+                      onPressed: !_capturing ? () => _refresh() : null,
+                      icon: const Icon(Icons.refresh),
+                    ),
+                    IconButton(
+                      tooltip: '清空并重录',
+                      onPressed: _idle && _steps.isNotEmpty ? _clear : null,
+                      icon: const Icon(Icons.delete_sweep_outlined),
+                    ),
+                  ],
+                ),
+                if (_failure != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: OperationErrorNotice(error: _failure!),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Text(
+                      _status,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) =>
+                        constraints.maxWidth >= 720
+                        ? Row(
                             children: [
-                              const TabBar(
-                                tabs: [
-                                  Tab(text: '设备预览'),
-                                  Tab(text: '片段步骤'),
-                                ],
-                              ),
-                              Expanded(
-                                child: TabBarView(
-                                  children: [_preview(), _stepList()],
-                                ),
-                              ),
+                              Expanded(child: _preview()),
+                              const VerticalDivider(width: 24),
+                              SizedBox(width: 340, child: _stepList()),
                             ],
+                          )
+                        : DefaultTabController(
+                            length: 2,
+                            child: Column(
+                              children: [
+                                const TabBar(
+                                  tabs: [
+                                    Tab(text: '设备预览'),
+                                    Tab(text: '片段步骤'),
+                                  ],
+                                ),
+                                Expanded(
+                                  child: TabBarView(
+                                    children: [_preview(), _stepList()],
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: _idle ? _close : null,
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: _idle && _steps.isNotEmpty
-                        ? () {
-                            try {
-                              OperationProgram.parse(_source);
-                              Navigator.pop(context, _source);
-                            } catch (e) {
-                              _message('$e');
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: _idle ? _close : null,
+                      child: const Text('取消'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: _idle && _steps.isNotEmpty
+                          ? () {
+                              try {
+                                OperationProgram.parse(_source);
+                                Navigator.pop(context, _source);
+                              } catch (e) {
+                                _message('$e');
+                              }
                             }
-                          }
-                        : null,
-                    child: const Text('保存到节点'),
-                  ),
-                ],
-              ),
-            ],
+                          : null,
+                      child: const Text('保存到节点'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

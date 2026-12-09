@@ -14,6 +14,48 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+// 关闭窗口前交给 Dart 确认正在运行或尚未保存的工作流及定时任务。
+struct WindowGuard {
+  GtkWindow* window;
+  FlMethodChannel* channel;
+  bool protected_work = false;
+  bool close_allowed = false;
+};
+
+static gboolean window_guard_delete_event(GtkWidget*, GdkEvent*, gpointer data) {
+  auto* guard = static_cast<WindowGuard*>(data);
+  if (!guard->protected_work || guard->close_allowed) return FALSE;
+  fl_method_channel_invoke_method(guard->channel, "requestClose", nullptr,
+                                nullptr, nullptr, nullptr);
+  return TRUE;
+}
+
+static void window_guard_method_call(FlMethodChannel*, FlMethodCall* call,
+                                    gpointer data) {
+  auto* guard = static_cast<WindowGuard*>(data);
+  const gchar* name = fl_method_call_get_name(call);
+  if (g_strcmp0(name, "setFlashingBusy") == 0) {
+    FlValue* value = fl_method_call_get_args(call);
+    guard->protected_work = value && fl_value_get_type(value) == FL_VALUE_TYPE_BOOL &&
+                            fl_value_get_bool(value);
+  } else if (g_strcmp0(name, "closeConfirmed") == 0) {
+    guard->close_allowed = true;
+    g_autoptr(FlMethodResponse) response =
+        FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+    fl_method_call_respond(call, response, nullptr);
+    gtk_window_close(guard->window);
+    return;
+  } else {
+    g_autoptr(FlMethodResponse) response =
+        FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+    fl_method_call_respond(call, response, nullptr);
+    return;
+  }
+  g_autoptr(FlMethodResponse) response =
+      FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  fl_method_call_respond(call, response, nullptr);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -54,6 +96,22 @@ static void my_application_activate(GApplication* application) {
   fl_dart_project_set_dart_entrypoint_arguments(project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  auto* guard = new WindowGuard();
+  guard->window = window;
+  guard->channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "mlink/window_guard", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      guard->channel, window_guard_method_call, guard, nullptr);
+  g_signal_connect(window, "delete-event",
+                   G_CALLBACK(window_guard_delete_event), guard);
+  g_object_set_data_full(G_OBJECT(window), "mlink-window-guard", guard,
+                        [](gpointer data) {
+                          auto* guard = static_cast<WindowGuard*>(data);
+                          g_object_unref(guard->channel);
+                          delete guard;
+                        });
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 
