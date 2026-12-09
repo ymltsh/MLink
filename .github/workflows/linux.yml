@@ -16,25 +16,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.14.3'
-      - name: 安装 Agent 编译所需 Android SDK
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.8'
           channel: stable
           cache: true
-      - name: 生成设备侧 Agent 资源
-        run: gradle -p mlink-agent --console=plain bundleAgent
+      - name: 校验预置设备侧 Agent
+        run: python3 tools/verify_bundled_agent.py
       - name: 编译 Linux x64 Release
         run: flutter build linux --release
       - name: 打包完整 Linux bundle

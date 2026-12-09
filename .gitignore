@@ -54,6 +54,8 @@ __pycache__/
 android/key.properties
 *.jks
 *.keystore
-# Generated SDK tools and notices (prepared by tools/build_app_catalog.py).
+# SDK tools stay generated; the device-side Agent is a checked-in resource.
 /assets/generated/*
 !/assets/generated/.gitkeep
+!/assets/generated/mlink-agent.apk
+!/assets/generated/mlink-agent.json
