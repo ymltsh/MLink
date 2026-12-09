@@ -1,17 +1,30 @@
 {
   "latest": {
-    "version": "1.0.8",
-    "build": 9,
-    "name": "妙联 v1.0.8",
+    "version": "1.0.9",
+    "build": 10,
+    "name": "妙联 v1.0.9",
     "date": "2026-12-09",
-    "notes": "## 妙联 1.0.8\n\n本次更新面向 Windows x64，完善操作自动化工作流。\n\n- 新增“结束应用”节点，可从设备应用列表选择或填写包名，并配置结束后的等待时间。\n- Windows 独立脚本导出改为 BAT 批处理，保留循环、条件分支、打开/结束应用、设备按键及录制片段。\n- 灰色的“运行工作流”按钮现在支持鼠标悬停提示，明确显示未选设备、参数无效或任务运行中等原因。\n- 未选择执行设备时，页面与按钮提示会指引在左下角选择已连接并授权的设备；重新打开的工作流使用当前选择的设备。\n\n### 使用提示\n\n工作流仍保存为 .mlink 文件。Windows 导出的脚本可使用 workflow.bat \"设备序列号\" \"ADB可执行文件路径\" 运行，第二个参数可省略。BAT 等待由设备端 sleep 执行，需要设备支持小数秒。运行前请确认设备屏幕尺寸与方向。\n\n“结束应用”使用强行停止，应用内未保存的内容可能丢失。\n",
+    "notes": "## 妙联 1.0.9\n\n本次更新同时提供 Windows x64 与 Linux x64。\n\n- Windows 操作自动化新增定时任务：支持单次、每天和每周计划，可使用当前工作流或选择已保存的文件，并固定工作流快照与目标设备。\n- 定时任务可编辑、暂停和删除，切换页面继续调度，并显示下次执行时间和最近结果；关闭应用时提醒仍有启用的任务。\n- 新增 Linux x64 完整归档，解压后运行 ./code，保留 data 和 lib 目录；Linux 检查更新支持直接打开对应归档下载。\n- Linux 首次运行检测 ADB、scrcpy 和 Fastboot；缺失时可确认安装命令，通过系统 PolicyKit 授权框获取 root 权限，使用发行版软件源补全。\n- Linux 显示安装进度及日志，授权取消或失败后可重试；已有工具检查后复用，普通设备操作沿用启动用户，不保存 root 密码，不修改系统 PATH。\n- 改善旧版 scrcpy 的基础投屏码率参数兼容。\n- 设备侧 Agent APK 与摘要作为内置资源预置，Linux 构建直接校验并打包，无需安装 Android SDK、JDK 或 Gradle。\n\n### 使用提示\n\n定时任务需保持妙联打开、电脑唤醒及目标设备连接。错过时间不补跑，到时已有自动化、录制或刷机任务时跳过，失败不自动重试。定时任务和节点自动化页面目前仅在 Windows 提供。\n\nLinux 补全支持 apt-get、dnf、pacman、zypper，需要对应软件源提供软件包及可用的桌面 PolicyKit 授权代理。工具版本取决于发行版；音频、摄像头、UHID、虚拟显示和单应用投屏需要相应的新版本 scrcpy。\n",
     "urls": {
-      "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.8/mlink-setup-1.0.8.exe",
-      "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.8/mlink-windows-1.0.8.zip"
+      "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.9/mlink-setup-1.0.9.exe",
+      "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.9/mlink-windows-1.0.9.zip",
+      "linux": "https://github.com/ymltsh/MLink/releases/download/v1.0.9/mlink-linux-x64-1.0.9.tar.gz"
     },
-    "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.8"
+    "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.9"
   },
   "history": [
+    {
+      "version": "1.0.8",
+      "build": 9,
+      "name": "妙联 v1.0.8",
+      "date": "2026-12-09",
+      "notes": "## 妙联 1.0.8\n\n本次更新面向 Windows x64，完善操作自动化工作流。\n\n- 新增“结束应用”节点，可从设备应用列表选择或填写包名，并配置结束后的等待时间。\n- Windows 独立脚本导出改为 BAT 批处理，保留循环、条件分支、打开/结束应用、设备按键及录制片段。\n- 灰色的“运行工作流”按钮现在支持鼠标悬停提示，明确显示未选设备、参数无效或任务运行中等原因。\n- 未选择执行设备时，页面与按钮提示会指引在左下角选择已连接并授权的设备；重新打开的工作流使用当前选择的设备。\n\n### 使用提示\n\n工作流仍保存为 .mlink 文件。Windows 导出的脚本可使用 workflow.bat \"设备序列号\" \"ADB可执行文件路径\" 运行，第二个参数可省略。BAT 等待由设备端 sleep 执行，需要设备支持小数秒。运行前请确认设备屏幕尺寸与方向。\n\n“结束应用”使用强行停止，应用内未保存的内容可能丢失。\n",
+      "urls": {
+        "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.8/mlink-setup-1.0.8.exe",
+        "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.8/mlink-windows-1.0.8.zip"
+      },
+      "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.8"
+    },
     {
       "version": "1.0.7",
       "build": 8,
