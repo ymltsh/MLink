@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../enums/page_category2.dart';
@@ -100,9 +101,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     super.dispose();
   }
 
-  static const _pages = [
+  static final _pages = [
     PageCategory.deviceConnection,
     PageCategory.screenMirroring,
+    if (Platform.isWindows) PageCategory.operationAutomation,
     PageCategory.fileManager,
     PageCategory.appManagement,
     PageCategory.superScreenshot,

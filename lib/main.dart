@@ -23,6 +23,10 @@ import 'pages/app_management_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/file_manager_page.dart';
 import 'pages/screenshot_page.dart';
+import 'pages/operation_automation_page.dart';
+import 'app/modules/operation_automation/bloc/operation_automation_cubit.dart';
+import 'app/modules/operation_automation/bloc/operation_scheduler_cubit.dart';
+import 'app/modules/tools/services/device_session.dart';
 import 'package:adb_tool/utils/app_output.dart';
 import 'pages/device_operations_page.dart'; // 添加设备操作页面的导入
 import 'pages/flashing_page.dart';
@@ -100,6 +104,16 @@ class _AdbHomePageState extends State<AdbHomePage> {
   late final MirrorSession _mirror;
   late final FlashingCubit _flashing;
   StreamSubscription<FlashingState>? _flashingSubscription;
+  final _automation = OperationAutomationCubit();
+  StreamSubscription<OperationAutomationState>? _automationSubscription;
+  late final OperationSchedulerCubit _scheduler;
+  StreamSubscription<OperationSchedulerState>? _schedulerSubscription;
+  bool _windowProtected = false;
+  bool get _hasProtectedWork =>
+      _flashRunning ||
+      _automation.state.running ||
+      _automation.state.dirty ||
+      _scheduler.hasEnabledTasks;
   bool _flashRunning = false;
   String _flashLabel = '';
   static const _windowGuard = MethodChannel('mlink/window_guard');
@@ -158,29 +172,45 @@ class _AdbHomePageState extends State<AdbHomePage> {
         MirrorSession(onLog: (line) => appendAppOutput(line, task: '投屏'));
     _mirror.addListener(_onMirrorChanged);
     _flashing = FlashingCubit();
+    _scheduler = OperationSchedulerCubit(
+      canRun: () => !_exitPrompt && _automation.canRunScheduled,
+      run: (workflow, serial) => _automation.runScheduled(
+        DeviceSession(serial, commands: _commands),
+        workflow,
+      ),
+      stop: _automation.stop,
+    );
+    _schedulerSubscription = _scheduler.stream.listen((_) {
+      if (mounted) {
+        setState(() {});
+        _syncWindowProtection();
+      }
+    });
+    if (Platform.isWindows) unawaited(_scheduler.initialize());
+    _automationSubscription = _automation.stream.listen((_) {
+      if (mounted) {
+        setState(() {});
+        _syncWindowProtection();
+      }
+    });
     if (Platform.isWindows) {
       _windowGuard.setMethodCallHandler((call) async {
         if (call.method == 'requestClose' &&
-            await _confirmFlashExit() &&
+            await _confirmTaskExit() &&
             mounted) {
           await _windowGuard.invokeMethod<void>('closeConfirmed');
         }
       });
     }
     _flashingSubscription = _flashing.stream.listen((state) {
+      _automation.setBlocked(state.running);
       if (mounted &&
           (_flashRunning != state.running || _flashLabel != state.label)) {
         setState(() {
           _flashRunning = state.running;
           _flashLabel = state.label;
         });
-        if (Platform.isWindows) {
-          unawaited(
-            _windowGuard
-                .invokeMethod<void>('setFlashingBusy', state.running)
-                .catchError((Object _) {}),
-          );
-        }
+        _syncWindowProtection();
       }
     });
     _initializeDevicePage();
@@ -250,6 +280,10 @@ class _AdbHomePageState extends State<AdbHomePage> {
     _lifetime.cancel();
     unawaited(_flashingSubscription?.cancel());
     unawaited(_flashing.close());
+    unawaited(_automationSubscription?.cancel());
+    unawaited(_schedulerSubscription?.cancel());
+    unawaited(_scheduler.close());
+    unawaited(_automation.close());
     unawaited(_deviceSubscription?.cancel());
     if (widget.devices == null) unawaited(_devices.close());
     _mirror.removeListener(_onMirrorChanged);
@@ -476,33 +510,65 @@ class _AdbHomePageState extends State<AdbHomePage> {
     }
   }
 
-  Future<bool> _confirmFlashExit() async {
+  void _syncWindowProtection() {
+    if (!Platform.isWindows || _windowProtected == _hasProtectedWork) return;
+    _windowProtected = _hasProtectedWork;
+    unawaited(
+      _windowGuard
+          .invokeMethod<void>('setFlashingBusy', _windowProtected)
+          .catchError((Object _) {}),
+    );
+  }
+
+  Future<bool> _confirmTaskExit() async {
     if (_exitPrompt) return false;
-    if (!_flashRunning) return true;
+    if (!_hasProtectedWork) return true;
     _exitPrompt = true;
     try {
       final accepted = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
-          title: const Text('刷机任务仍在运行'),
-          content: const Text(
-            '退出会停止当前客户端，不能撤销已执行的命令。刷写或安装期间中断可能导致设备无法启动。是否停止任务并退出？',
+          title: Text(
+            _flashRunning
+                ? '刷机任务仍在运行'
+                : _automation.state.running
+                ? '自动化工作流仍在运行'
+                : _automation.state.dirty
+                ? '工作流尚未保存'
+                : '仍有定时任务等待执行',
+          ),
+          content: Text(
+            _flashRunning
+                ? '退出会停止当前客户端，不能撤销已执行的命令。刷写或安装期间中断可能导致设备无法启动。是否停止任务并退出？'
+                : '${_automation.state.running ? '退出会停止后续节点，已发送的设备操作无法撤回。' : ''}'
+                      '${_automation.state.dirty ? '工作流尚未保存，退出会丢失修改。' : ''}'
+                      '${_scheduler.hasEnabledTasks ? '定时任务已保存在本机，但关闭妙联后不会执行，错过的时间不会补跑。' : ''}是否退出？',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialog, false),
-              child: const Text('继续等待'),
+              child: const Text('继续使用'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dialog, true),
-              child: const Text('停止并退出'),
+              child: Text(
+                _flashRunning || _automation.state.running
+                    ? '停止并退出'
+                    : _automation.state.dirty
+                    ? '放弃并退出'
+                    : '退出',
+              ),
             ),
           ],
         ),
       );
       if (!mounted || accepted != true) return false;
-      _flashing.stop();
-      await _flashing.waitForIdle();
+      if (_flashRunning) {
+        _flashing.stop();
+        await _flashing.waitForIdle();
+      }
+      _automation.stop();
+      await _automation.waitForIdle();
       return true;
     } finally {
       _exitPrompt = false;
@@ -511,9 +577,9 @@ class _AdbHomePageState extends State<AdbHomePage> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_flashRunning,
+    canPop: !_hasProtectedWork,
     onPopInvokedWithResult: (didPop, result) async {
-      if (!didPop && _flashRunning && await _confirmFlashExit() && mounted) {
+      if (!didPop && _hasProtectedWork && await _confirmTaskExit() && mounted) {
         await SystemNavigator.pop();
       }
     },
@@ -533,10 +599,16 @@ class _AdbHomePageState extends State<AdbHomePage> {
       onStopMirror: () => unawaited(_stopMirror()),
       taskMessage: _flashRunning
           ? '刷机：$_flashLabel'
+          : _automation.state.running
+          ? '自动化（${_automation.state.runningSerial}）：${_automation.state.runningWorkflowName} · ${_automation.state.status}'
           : _devices.state.error ?? _taskMessage,
-      taskError: !_flashRunning && (_devices.state.error != null || _taskError),
+      taskError:
+          !_flashRunning &&
+          !_automation.state.running &&
+          (_devices.state.error != null || _taskError),
       taskBusy:
           _flashRunning ||
+          _automation.state.running ||
           _runningCommands > 0 ||
           _devices.state.scanning ||
           _devices.state.querying,
@@ -549,6 +621,7 @@ class _AdbHomePageState extends State<AdbHomePage> {
     final needsDevice =
         _selectedCategory != page_category.PageCategory.deviceConnection &&
         _selectedCategory != page_category.PageCategory.flashing &&
+        _selectedCategory != page_category.PageCategory.operationAutomation &&
         _selectedCategory != page_category.PageCategory.settings;
     if (needsDevice &&
         selectedDevice == null &&
@@ -649,6 +722,14 @@ class _AdbHomePageState extends State<AdbHomePage> {
           onRunCommand: runCommand,
         );
 
+      case page_category.PageCategory.operationAutomation:
+        if (!Platform.isWindows) return const SizedBox.shrink();
+        return OperationAutomationPage(
+          controller: _automation,
+          scheduler: _scheduler,
+          session: _devices.session,
+          blocked: _flashRunning,
+        );
       case page_category.PageCategory.appManagement:
         return AppManagementPage(
           querying: _devices.state.querying,

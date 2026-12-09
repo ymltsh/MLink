@@ -1,22 +1,19 @@
-import 'package:adb_tool/utils/app_output.dart';
+import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'package:flutter/services.dart';
-import 'package:archive/archive_io.dart';
-import 'package:crypto/crypto.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
-import '../../tools/services/tool_process.dart';
+import 'dart:typed_data';
 import '../../tools/services/device_session.dart';
 import '../../tools/services/tool_cancellation.dart';
+import 'agent_client.dart';
 import 'app_state_service.dart';
 
 class CatalogApp {
   final ManagedApp state;
-  final String? label, version, path;
+  final String? label, version, path, resourceError;
   final int? versionCode, installed, updated;
   final bool? system;
   final Uint8List? icon;
+  final List<String> splits;
+  final Future<Uint8List?> Function()? loadIcon;
   const CatalogApp(
     this.state, {
     this.label,
@@ -27,6 +24,9 @@ class CatalogApp {
     this.updated,
     this.system,
     this.icon,
+    this.splits = const [],
+    this.resourceError,
+    this.loadIcon,
   });
   String get package => state.package;
   String get name => label?.isNotEmpty == true ? label! : package;
@@ -40,12 +40,34 @@ class CatalogApp {
     updated: updated,
     system: system,
     icon: icon,
+    splits: splits,
+    resourceError: resourceError,
+    loadIcon: loadIcon,
   );
+}
+
+class _IconRequest {
+  final String key, package, user;
+  final Completer<Uint8List?> result = Completer<Uint8List?>();
+  _IconRequest(this.key, this.package, this.user);
 }
 
 class AppCatalogService {
   final DeviceSession session;
-  AppCatalogService(this.session);
+  final AgentClient agent;
+  final String locale;
+  final _cache = <String, Uint8List?>{};
+  final _pending = <String, _IconRequest>{};
+  final _inflight = <String, Future<Uint8List?>>{};
+  ToolCancellation _icons = ToolCancellation();
+  Timer? _batchTimer;
+  bool _working = false, _closed = false;
+  int _cacheBytes = 0, _generation = 0;
+  static const maxIconEntries = 256, maxIconBytes = 8 * 1024 * 1024;
+  AppCatalogService(this.session, {AgentClient? agent, this.locale = ''})
+    : agent = agent ?? AgentClient(session);
+  int get cachedIconCount => _cache.length;
+  int get cachedIconBytes => _cacheBytes;
 
   Future<void> clearData(
     String package,
@@ -133,264 +155,180 @@ class AppCatalogService {
     }
   }
 
-  static Map<String, CatalogApp> parse(String output) {
-    final apps = <String, CatalogApp>{};
-    int? count;
-    for (final line in const LineSplitter().convert(output)) {
-      if (line.startsWith('MLINK_DONE:')) {
-        count = int.tryParse(line.substring(11).trim());
-      } else if (line.startsWith('MLINK_APP:')) {
-        final data = jsonDecode(line.substring(10)) as Map<String, dynamic>;
-        final package = data['package'] as String;
-        if (!RegExp(
-              r'^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$',
-            ).hasMatch(package) ||
-            apps.containsKey(package)) {
-          throw const FormatException('应用目录无效');
-        }
-        final icon = data['icon'] as String?;
-        if (icon != null && icon.length > 180000) {
-          throw const FormatException('图标过大');
-        }
-        apps[package] = CatalogApp(
-          ManagedApp(package, data['enabled'] == false, false),
-          label: data['label'] as String?,
-          version: data['version'] as String?,
-          versionCode: data['code'] as int?,
-          path: data['path'] as String?,
-          installed: data['installed'] as int?,
-          updated: data['updated'] as int?,
-          system: data['system'] as bool?,
-          icon: icon == null ? null : base64Decode(icon),
-        );
-      }
-    }
-    if (count == null || count != apps.length) {
-      throw const FormatException('应用目录读取不完整');
-    }
-    return apps;
-  }
-
-  static Map<String, String> packagePaths(String output) {
-    final result = <String, String>{};
-    for (final line in const LineSplitter().convert(output)) {
-      final match = RegExp(
-        r'^package:(.+)=([A-Za-z][A-Za-z0-9_.]*)(?: versionCode:(\d+))?$',
-      ).firstMatch(line.trim());
-      if (match != null && match[1]!.startsWith('/')) {
-        result[match[2]!] = '${match[1]}|${match[3] ?? ''}';
-      }
-    }
-    return result;
-  }
-
-  static Map<String, dynamic> badging(
-    String output,
-    String package,
-    String path,
-    bool system,
-  ) {
-    String? field(String expression) =>
-        RegExp(expression, multiLine: true).firstMatch(output)?.group(1);
-    final actual = field(r"^package: name='([^']*)'");
-    if (actual != package) throw const FormatException('APK 包名与设备列表不一致');
-    return {
-      'package': package,
-      'label':
-          field(r"^application-label-zh-CN:'(.*)'$") ??
-          field(r"^application-label-zh:'(.*)'$") ??
-          field(r"^application-label:'(.*)'$"),
-      'version': field(r"versionName='([^']*)'"),
-      'code': int.tryParse(field(r"versionCode='(\d+)'") ?? ''),
-      'path': path,
-      'system': system,
-      'iconPath':
-          field(r"^application:.* icon='([^']*)'") ??
-          field(r"^application-icon-\d+:'([^']*)'"),
-    };
-  }
+  static final _package = RegExp(r'^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$');
 
   Future<Map<String, CatalogApp>> read(
     String user,
     ToolCancellation cancellation, {
     void Function(CatalogApp)? onEntry,
   }) async {
-    if (!Platform.isWindows && !Platform.isAndroid)
-      throw UnsupportedError('名称和图标读取支持 Android / Windows');
+    if (_closed) throw StateError('应用目录已关闭');
     if (!RegExp(r'^\d+$').hasMatch(user)) throw const FormatException('用户无效');
-    final support = await getApplicationSupportDirectory();
-    final cache = Directory(p.join(support.path, 'app-catalog-v1'));
-    await cache.create(recursive: true);
-    late final String toolHash;
-    Directory? toolDir;
-    if (Platform.isAndroid) {
-      toolHash = 'android-package-manager-v1';
-    } else {
-      final toolAsset = await rootBundle.load('assets/generated/aapt2.exe');
-      final toolBytes = toolAsset.buffer.asUint8List(
-        toolAsset.offsetInBytes,
-        toolAsset.lengthInBytes,
-      );
-      toolHash = sha256.convert(toolBytes).toString();
-      toolDir = Directory(p.join(cache.path, 'tools', toolHash));
-      await toolDir.create(recursive: true);
-      for (final name in ['aapt2.exe', 'libwinpthread-1.dll', 'NOTICE.txt']) {
-        final bytes = await rootBundle.load('assets/generated/$name');
-        final file = File(p.join(toolDir.path, name));
-        final data = bytes.buffer.asUint8List(
-          bytes.offsetInBytes,
-          bytes.lengthInBytes,
-        );
-        if (!await file.exists() ||
-            sha256.convert(await file.readAsBytes()) != sha256.convert(data)) {
-          await file.writeAsBytes(data, flush: true);
-        }
-      }
-    }
-    cancellation.check();
-    final listed = await session.run([
-      'adb',
-      'shell',
-      'pm',
-      'list',
-      'packages',
-      '-f',
-      '--show-versioncode',
-      '--user',
-      user,
-    ], cancellation: cancellation);
-    final paths = packagePaths(listed.stdout.toString());
-    if (paths.isEmpty) throw const FormatException('未读取到 APK 路径');
-    final systems = (await session.run([
-      'adb',
-      'shell',
-      'pm',
-      'list',
-      'packages',
-      '-s',
-      '--user',
-      user,
-    ], cancellation: cancellation)).stdout.toString();
-    final systemPackages = const LineSplitter()
-        .convert(systems)
-        .where((v) => v.startsWith('package:'))
-        .map((v) => v.substring(8).trim())
-        .toSet();
+    invalidateIcons();
+    final generation = _generation;
     final apps = <String, CatalogApp>{};
-    final failures = <String>[];
-    // Pull one APK at a time; delete the APK immediately after resource extraction.
-    final entries = paths.entries.toList()
-      ..sort((a, b) {
-        final system = (systemPackages.contains(a.key) ? 1 : 0).compareTo(
-          systemPackages.contains(b.key) ? 1 : 0,
-        );
-        return system == 0 ? a.key.compareTo(b.key) : system;
-      });
-    for (final entry in entries) {
-      cancellation.check();
-      final signature =
-          '${session.serial}|$user|${entry.key}|${entry.value}|$toolHash';
-      final record = File(
-        p.join(cache.path, '${sha256.convert(utf8.encode(signature))}.json'),
-      );
-      try {
-        CatalogApp? app;
-        if (await record.exists()) {
-          try {
-            app = parse(await record.readAsString())[entry.key];
-          } catch (_) {
-            /* Rebuild corrupt cache. */
+    await agent.request(
+      'list',
+      {'user': int.parse(user), 'locale': locale},
+      cancellation,
+      (type, data) {
+        if (type != 'apps') return;
+        for (final value in data['items'] as List) {
+          final row = value as Map<String, dynamic>;
+          final package = row['package'] as String;
+          if (!_package.hasMatch(package) ||
+              apps.containsKey(package) ||
+              row['user'] != int.parse(user)) {
+            throw const FormatException('Agent 应用身份无效或重复');
           }
+          final key =
+              '$generation|$user|$locale|$package|${row['code']}|${row['updated']}';
+          final app = CatalogApp(
+            ManagedApp(
+              package,
+              row['enabled'] == false,
+              row['hidden'] == true,
+              system: row['system'] as bool?,
+            ),
+            label: row['label'] as String?,
+            version: row['version'] as String?,
+            versionCode: row['code'] as int?,
+            installed: row['installed'] as int?,
+            updated: row['updated'] as int?,
+            system: row['system'] as bool?,
+            path: row['path'] as String?,
+            splits: (row['splits'] as List? ?? const []).cast<String>(),
+            resourceError: (row['resourceError'] as Map?)?['code'] as String?,
+            loadIcon: () => _icon(key, package, user, generation),
+          );
+          apps[package] = app;
+          onEntry?.call(app);
         }
-        if (app == null) {
-          final temp = await Directory.systemTemp.createTemp('mlink-apk-');
-          try {
-            final apk = File(p.join(temp.path, 'base.apk'));
-            final path = entry.value.substring(0, entry.value.lastIndexOf('|'));
-            await session.run([
-              'adb',
-              'pull',
-              path,
-              apk.path,
-            ], cancellation: cancellation);
-            late final Map<String, dynamic> data;
-            if (Platform.isAndroid) {
-              final metadata = await const MethodChannel(
-                'mlink/android',
-              ).invokeMapMethod<String, dynamic>('readApk', {'path': apk.path});
-              cancellation.check();
-              data = Map<String, dynamic>.from(metadata ?? const {});
-              if (data['package'] != entry.key)
-                throw const FormatException('APK 包名与设备列表不一致');
-              data['path'] = path;
-              data['system'] = systemPackages.contains(entry.key);
-            } else {
-              final result = await runToolExecutable(
-                p.join(toolDir!.path, 'aapt2.exe'),
-                ['dump', 'badging', apk.path],
-                stdoutEncoding: utf8,
-                stderrEncoding: utf8,
-                cancellation: cancellation,
-              );
-              data = badging(
-                result.stdout.toString(),
-                entry.key,
-                path,
-                systemPackages.contains(entry.key),
-              );
-              final iconPath = data.remove('iconPath') as String?;
-              final input = InputFileStream(apk.path);
-              try {
-                final archive = ZipDecoder().decodeStream(input);
-                var icon = iconPath == null ? null : archive.findFile(iconPath);
-                if (icon == null || icon.name.endsWith('.xml')) {
-                  final basename = iconPath == null
-                      ? 'ic_launcher'
-                      : p.basenameWithoutExtension(iconPath);
-                  final candidates = archive.files
-                      .where(
-                        (f) =>
-                            f.isFile &&
-                            p.basenameWithoutExtension(f.name) == basename &&
-                            RegExp(r'\.(png|webp|jpg)$').hasMatch(f.name) &&
-                            f.size <= 131072,
-                      )
-                      .toList();
-                  if (candidates.isNotEmpty) icon = candidates.first;
-                }
-                if (icon != null &&
-                    icon.size <= 131072 &&
-                    RegExp(r'\.(png|webp|jpg)$').hasMatch(icon.name)) {
-                  data['icon'] = base64Encode(icon.content);
-                }
-              } finally {
-                await input.close();
-              }
-            }
-            final text = 'MLINK_APP:${jsonEncode(data)}\nMLINK_DONE:1';
-            app = parse(text)[entry.key]!;
-            await record.writeAsString(text, flush: true);
-          } finally {
-            await temp.delete(recursive: true);
-          }
-        }
-        apps[entry.key] = app;
-        onEntry?.call(app);
-      } on ToolCancelled {
-        rethrow;
-      } catch (error, stack) {
-        reportAppError(
-          error,
-          stackTrace: stack,
-          task: '应用元数据',
-          summary: '读取应用名称与图标失败：${entry.key}',
-        );
-        failures.add(entry.key);
-      }
-    }
-    if (failures.isNotEmpty) {
-      throw StateError('${failures.length} 个应用的名称或图标未能读取，请刷新重试');
-    }
+      },
+    );
     return apps;
+  }
+
+  Future<Uint8List?> _icon(
+    String key,
+    String package,
+    String user,
+    int generation,
+  ) {
+    if (_closed || generation != _generation) return Future.value(null);
+    if (_cache.containsKey(key)) {
+      final value = _cache.remove(key);
+      _cache[key] = value;
+      return Future.value(value);
+    }
+    if (_inflight.containsKey(key)) return _inflight[key]!;
+    // 限制等待队列，不限制应用目录规模；可见项卸载后由下一次挂载重试。
+    if (_pending.length >= 256) return Future.value(null);
+    final request = _IconRequest(key, package, user);
+    _pending[key] = request;
+    _inflight[key] = request.result.future;
+    if (!_working) {
+      _batchTimer ??= Timer(const Duration(milliseconds: 12), () {
+        _batchTimer = null;
+        unawaited(_drain());
+      });
+    }
+    return request.result.future;
+  }
+
+  void _remember(String key, Uint8List? bytes) {
+    if (_cache.containsKey(key)) _cacheBytes -= _cache.remove(key)?.length ?? 0;
+    _cache[key] = bytes;
+    _cacheBytes += bytes?.length ?? 0;
+    while (_cache.length > maxIconEntries || _cacheBytes > maxIconBytes) {
+      _cacheBytes -= _cache.remove(_cache.keys.first)?.length ?? 0;
+    }
+  }
+
+  Future<void> _drain() async {
+    if (_working || _closed) return;
+    _working = true;
+    final token = _icons;
+    try {
+      while (_pending.isNotEmpty && !token.isCancelled && !_closed) {
+        final user = _pending.values.first.user;
+        final batch = _pending.values
+            .where((r) => r.user == user)
+            .take(48)
+            .toList();
+        for (final request in batch) {
+          _pending.remove(request.key);
+        }
+        final byName = {for (final r in batch) r.package: r};
+        final received = <String>{};
+        try {
+          await agent.request(
+            'icons',
+            {
+              'user': int.parse(user),
+              'locale': locale,
+              'size': 96,
+              'packages': byName.keys.toList(),
+            },
+            token,
+            (type, row) {
+              if (type != 'icon') return;
+              final name = row['package'] as String;
+              final request = byName[name];
+              if (request == null || !received.add(name)) {
+                throw const FormatException('Agent 图标身份无效');
+              }
+              final png = row['png'] as String?;
+              if (png != null && png.length > 262144) {
+                throw const FormatException('Agent 图标过大');
+              }
+              if (png == null && row['error'] is! Map) {
+                throw const FormatException('Agent 图标缺少结果');
+              }
+              final bytes = png == null ? null : base64Decode(png);
+              if (!token.isCancelled) _remember(request.key, bytes);
+              if (!request.result.isCompleted) request.result.complete(bytes);
+            },
+            timeout: const Duration(seconds: 30),
+          );
+          if (received.length != batch.length) {
+            throw const FormatException('Agent 图标批次未完成');
+          }
+        } catch (error, stack) {
+          for (final request in batch) {
+            if (!request.result.isCompleted) {
+              request.result.completeError(error, stack);
+            }
+          }
+        } finally {
+          for (final request in batch) {
+            _inflight.remove(request.key);
+          }
+        }
+      }
+    } finally {
+      _working = false;
+      if (_pending.isNotEmpty && !_closed) unawaited(_drain());
+    }
+  }
+
+  void invalidateIcons() {
+    _generation++;
+    _icons.cancel();
+    _icons = ToolCancellation();
+    _batchTimer?.cancel();
+    _batchTimer = null;
+    for (final request in _pending.values) {
+      if (!request.result.isCompleted) request.result.complete(null);
+    }
+    _pending.clear();
+    _inflight.clear();
+    _cache.clear();
+    _cacheBytes = 0;
+  }
+
+  void close() {
+    _closed = true;
+    invalidateIcons();
   }
 }

@@ -1,19 +1,58 @@
-name: Windows build
+name: Linux build
+
 on:
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: 安装 Linux 桌面构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+      - uses: actions/setup-java@v4
         with:
-          python-version: '3.11'
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: 安装 Agent 编译所需 Android SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.8'
           channel: stable
           cache: true
-      - run: flutter build windows --release
+      - name: 生成设备侧 Agent 资源
+        run: gradle -p mlink-agent --console=plain bundleAgent
+      - name: 编译 Linux x64 Release
+        run: flutter build linux --release
+      - name: 打包完整 Linux bundle
+        id: package
+        shell: bash
+        run: |
+          version="$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '\r')"
+          mkdir -p build/releases
+          cp LICENSE build/linux/x64/release/bundle/LICENSE
+          cp docs/LINUX.md build/linux/x64/release/bundle/LINUX.md
+          archive="mlink-linux-x64-${version}.tar.gz"
+          tar -czf "build/releases/${archive}" -C build/linux/x64/release/bundle .
+          (cd build/releases && sha256sum "${archive}" > SHA256SUMS-linux.txt)
+          printf 'version=%s\n' "${version}" >> "$GITHUB_OUTPUT"
+      - name: 上传 Linux 安装目录归档
+        uses: actions/upload-artifact@v4
+        with:
+          name: mlink-linux-x64-${{ steps.package.outputs.version }}
+          path: |
+            build/releases/mlink-linux-x64-*.tar.gz
+            build/releases/SHA256SUMS-linux.txt
+          if-no-files-found: error
+          retention-days: 14

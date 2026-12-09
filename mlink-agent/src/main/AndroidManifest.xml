@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 仅由 app_process 加载 dex，不安装、不声明组件或网络权限。 -->
+    <application android:hasCode="true" android:allowBackup="false" android:label="MLink Agent" />
+</manifest>

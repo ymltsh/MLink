@@ -2,19 +2,39 @@ import 'dart:io';
 
 import 'command_runner.dart';
 import 'tool_cancellation.dart';
+import 'tool_process.dart';
 
 /// 设备会话固定操作目标，禁止依赖 ADB 的隐式设备选择。
 class DeviceSession {
   final String? serial;
   final Future<ProcessResult> Function(String, List<String>)? _runner;
   final CommandRunner _commands;
+  final Future<Process> Function(String, List<String>)? _starter;
 
   DeviceSession(
     this.serial, {
     Future<ProcessResult> Function(String, List<String>)? runner,
     CommandRunner commands = const CommandRunner(),
+    Future<Process> Function(String, List<String>)? starter,
   }) : _runner = runner,
-       _commands = commands;
+       _commands = commands,
+       _starter = starter;
+
+  /// 长请求仍经过私有工具环境，并复用相同的设备绑定规则。
+  Future<Process> start(
+    List<String> command, {
+    ToolCancellation? cancellation,
+    Duration timeout = const Duration(seconds: 30),
+  }) {
+    final bound = bind(command);
+    return startToolWithin(
+      bound.first,
+      bound.sublist(1),
+      start: _starter,
+      cancellation: cancellation,
+      timeout: timeout,
+    );
+  }
 
   List<String> bind(List<String> command) {
     if (command.isEmpty) throw ArgumentError('命令不能为空');

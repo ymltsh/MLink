@@ -1,0 +1,37 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'top.wgen.mlink.agent'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'top.wgen.mlink.agent'
+        minSdk 23
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildTypes { release { minifyEnabled false } }
+}
+
+tasks.register('bundleAgent') {
+    dependsOn 'assembleRelease'
+    def target = new File(projectDir, '../assets/generated')
+    inputs.file(layout.buildDirectory.file('outputs/apk/release/mlink-agent-release-unsigned.apk'))
+    outputs.files(new File(target, 'mlink-agent.apk'), new File(target, 'mlink-agent.json'))
+    doLast {
+        target.mkdirs()
+        def apk = layout.buildDirectory.file('outputs/apk/release/mlink-agent-release-unsigned.apk').get().asFile
+        def zip = new java.util.zip.ZipFile(apk)
+        try { if (zip.getEntry('classes.dex') == null) throw new GradleException('Agent 缺少 classes.dex') }
+        finally { zip.close() }
+        def digest = java.security.MessageDigest.getInstance('SHA-256').digest(apk.bytes).encodeHex().toString()
+        new File(target, 'mlink-agent.apk').bytes = apk.bytes
+        new File(target, 'mlink-agent.json').text = groovy.json.JsonOutput.toJson([
+            protocol: 1, version: '1.0.0', sha256: digest, size: apk.length()
+        ]) + '\n'
+    }
+}

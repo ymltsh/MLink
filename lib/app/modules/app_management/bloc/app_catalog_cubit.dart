@@ -1,5 +1,6 @@
 import 'package:adb_tool/utils/app_output.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'dart:async';
 import '../../tools/services/tool_cancellation.dart';
 import '../services/app_catalog_service.dart';
 import '../services/app_state_service.dart';
@@ -25,76 +26,66 @@ class AppCatalogCubit extends Cubit<AppCatalogState> {
   final AppCatalogService catalog;
   ToolCancellation? _read;
   final _lifetime = ToolCancellation();
-  final Map<String, CatalogApp> _metadata = {};
   AppCatalogCubit(this.states, this.catalog) : super(const AppCatalogState());
 
   Future<void> refresh() async {
-    if (state.busy) return;
+    if (state.busy || isClosed) return;
     _read?.cancel();
     final token = _read = ToolCancellation();
-    emit(AppCatalogState(apps: state.apps, loading: true));
-    try {
-      final user = await states.currentUser(token);
-      final apps = await states.load(user, token);
-      token.check();
-      if (isClosed) return;
-      List<CatalogApp> merged() => apps
-          .map(
-            (a) =>
-                _metadata[a.package]?.withState(a) ??
-                CatalogApp(a, system: a.system),
-          )
-          .toList();
-      emit(AppCatalogState(apps: merged(), user: user, enriching: true));
-      try {
-        final metadata = await catalog.read(
-          user,
-          token,
-          onEntry: (app) {
-            if (isClosed || token.isCancelled) return;
-            _metadata[app.package] = app;
-            emit(AppCatalogState(apps: merged(), user: user, enriching: true));
-          },
-        );
-        token.check();
-        if (isClosed) return;
-        _metadata
-          ..clear()
-          ..addAll(metadata);
-        emit(AppCatalogState(apps: merged(), user: user));
-      } on ToolCancelled {
-        rethrow;
-      } catch (e, stack) {
-        if (!isClosed && !token.isCancelled) {
-          emit(
-            AppCatalogState(
-              apps: merged(),
-              user: user,
-              metadataError: reportAppError(
-                e,
-                stackTrace: stack,
-                task: '应用',
-                summary: '名称与图标读取失败，请刷新重试',
-              ),
-            ),
-          );
-        }
-      }
-    } on ToolCancelled {
-      /* Superseded or disposed. */
-    } catch (e, stack) {
+    final entries = <String, CatalogApp>{};
+    Timer? publish;
+    String? user;
+    emit(const AppCatalogState(loading: true));
+    void snapshot() {
       if (!isClosed && !token.isCancelled) {
         emit(
           AppCatalogState(
+            apps: entries.values.toList(),
+            user: user,
+            loading: true,
+          ),
+        );
+      }
+    }
+
+    try {
+      user = await states.currentUser(token);
+      final apps = await catalog.read(
+        user,
+        token,
+        onEntry: (app) {
+          if (token.isCancelled || isClosed) return;
+          entries[app.package] = app;
+          // 合并同一帧内的批次，避免逐项复制整个目录造成平方级工作量。
+          publish ??= Timer(const Duration(milliseconds: 16), () {
+            publish = null;
+            snapshot();
+          });
+        },
+      );
+      token.check();
+      if (!isClosed) {
+        emit(AppCatalogState(apps: apps.values.toList(), user: user));
+      }
+    } on ToolCancelled {
+      // 新请求或页面释放已经接管。
+    } catch (error, stack) {
+      if (!isClosed && !token.isCancelled) {
+        emit(
+          AppCatalogState(
+            apps: entries.values.toList(),
+            user: user,
             error: reportAppError(
-              e,
+              error,
               stackTrace: stack,
               task: '应用',
-              summary: '读取应用失败，请重试',
+              summary: 'Agent 应用目录读取未完成，请重试',
             ),
           ),
         );
       }
+    } finally {
+      publish?.cancel();
     }
   }
 
@@ -144,6 +135,7 @@ class AppCatalogCubit extends Cubit<AppCatalogState> {
   Future<void> close() {
     _read?.cancel();
     _lifetime.cancel();
+    catalog.close();
     return super.close();
   }
 }

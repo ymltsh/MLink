@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
+import 'dart:typed_data';
 import '../services/app_catalog_service.dart';
 
 /// Shared by the catalog, action menu and running-process list.
-class AppIcon extends StatelessWidget {
+class AppIcon extends StatefulWidget {
   final CatalogApp? app;
   final double size;
   final IconData fallback;
@@ -13,17 +14,48 @@ class AppIcon extends StatelessWidget {
     this.fallback = Icons.android_rounded,
   });
   @override
+  State<AppIcon> createState() => _AppIconState();
+}
+
+class _AppIconState extends State<AppIcon> {
+  Future<Uint8List?>? _image;
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() {
+    _image = widget.app?.loadIcon?.call();
+  }
+
+  @override
+  void didUpdateWidget(AppIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app?.loadIcon != widget.app?.loadIcon) _load();
+  }
+
+  @override
   Widget build(BuildContext context) => SizedBox(
-    width: size,
-    height: size,
-    child: app?.icon == null
-        ? Icon(fallback, size: size * .7)
-        : Image.memory(
-            app!.icon!,
-            fit: BoxFit.contain,
-            gaplessPlayback: true,
-            errorBuilder: (_, __, ___) => Icon(fallback, size: size * .7),
-          ),
+    width: widget.size,
+    height: widget.size,
+    child: FutureBuilder<Uint8List?>(
+      key: ObjectKey(_image),
+      future: _image,
+      builder: (context, snapshot) {
+        final bytes = widget.app?.icon ?? snapshot.data;
+        if (bytes == null) return Icon(widget.fallback, size: widget.size * .7);
+        return Image.memory(
+          bytes,
+          fit: BoxFit.contain,
+          gaplessPlayback: true,
+          cacheWidth: 96,
+          cacheHeight: 96,
+          errorBuilder: (_, __, ___) =>
+              Icon(widget.fallback, size: widget.size * .7),
+        );
+      },
+    ),
   );
 }
 

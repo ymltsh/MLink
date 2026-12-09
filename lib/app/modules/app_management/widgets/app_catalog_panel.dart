@@ -719,6 +719,9 @@ class _AppCatalogPanelState extends State<AppCatalogPanel> {
                     '安装时间': app.state.firstInstallTime ?? date(app.installed),
                     '更新时间': app.state.lastUpdateTime ?? date(app.updated),
                     '安装路径': app.path ?? '未知',
+                    if (app.splits.isNotEmpty)
+                      'Split APK': app.splits.join('\n'),
+                    if (app.resourceError != null) '资源提示': app.resourceError!,
                   }.entries)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 12),
@@ -884,9 +887,7 @@ class _AppCatalogPanelState extends State<AppCatalogPanel> {
               if (state.enriching && !compact)
                 Padding(
                   padding: EdgeInsets.fromLTRB(24, 8, 24, 8),
-                  child: Text(
-                    '正在读取名称与图标 ${state.apps.where((a) => a.label != null).length}/${state.apps.length}',
-                  ),
+                  child: Text('正在读取设备侧应用目录，图标按需加载'),
                 ),
               if (state.error != null || state.metadataError != null)
                 Padding(
