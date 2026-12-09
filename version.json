@@ -1,19 +1,33 @@
 {
   "latest": {
-    "version": "1.0.10",
-    "build": 11,
-    "name": "妙联 v1.0.10",
+    "version": "1.0.11",
+    "build": 12,
+    "name": "妙联 v1.0.11",
     "date": "2026-12-09",
-    "notes": "## 妙联 1.0.10\n\n本次更新同时提供 Windows x64、Linux x64 与 Android 控制端。\n\n- Linux 与 Android 开放“操作自动化”，与 Windows 共用节点工作流、录制重放、打开 / 结束应用、设备按键、循环及条件分支。\n- Linux 与 Android 接入工作流定时任务，支持单次、每天、每周计划，固定工作流快照和目标设备，可编辑、暂停、删除并查看执行结果。\n- Android 工作流保存与脚本导出改用系统文件选择器；打开工作流和从文件创建定时任务共用读取入口，兼容自定义 .mlink 文件。\n- 改善手机操作体验：窄屏工具栏支持左右滑动，节点支持长按拖动；横屏或软键盘压缩窗口时可整体滚动，录制预览内滑动不会同时切换标签或滚动窗口。\n- Linux 关闭窗口时增加任务确认，提醒运行中的工作流、录制窗口、未保存的修改和启用的定时任务；Android 返回退出也使用同样的任务提醒。\n- Android 定时任务只在妙联前台执行；后台到时的任务会跳过，返回前台不会补跑，并在执行前再次检查前台状态。\n\n### 使用提示\n\nWindows / Linux 定时执行需保持妙联打开、电脑唤醒及目标设备连接。Android 需保持妙联在前台、控制端唤醒和目标设备连接，不提供后台保活或系统定时唤醒。错过时间不补跑，忙时跳过，失败不自动重试。\n\nAndroid 作为控制端连接另一台已开启并授权调试的 Android 设备，无需安装命令行 ADB。工作流文件可在 Windows、Linux 和 Android 之间分享；目标设备选择和定时任务分别保存在各自控制端。\n\nLinux 解压后运行 ./code，保留 data 和 lib 目录；缺失的 ADB、scrcpy、Fastboot 可在确认安装命令后通过系统 root 授权补全。苹果平台本次不作功能适配。\n",
+    "notes": "## 妙联 1.0.11\n\nWindows、Linux 与 Android 的操作自动化新增“自定义 ADB 命令”节点。\n\n- 支持填写 adb shell input keyevent 26、shell getprop ro.product.model、reboot、logcat -d 等设备命令；adb / adb.exe 前缀可省略，执行目标始终绑定工作流选择的设备。\n- shell 与 exec-out 后的内容在目标 Android 上执行，可使用设备端管道、重定向和多行脚本；其他子命令使用独立参数，不经过控制端本机命令解释器。\n- 属性面板支持命令编辑、1至600秒超时设置和“查看命令日志”；默认超时30秒，日志显示标准输出、标准错误和退出码。失败、超时或停止后不继续后续节点。\n- 自定义命令可用于循环、条件分支、节点试运行和定时任务，并随工作流保存、复制、导入及脚本导出。\n- Windows BAT 与 Shell 导出保留自定义命令及失败停止逻辑；BAT 对设备脚本进行 Base64 编码后交给目标 Android 执行。\n\n### 使用提示\n\n无需填写 -s / --serial，不支持在此节点连接、配对设备或管理 ADB 服务。持续输出命令请使用有结束条件的参数，例如 logcat -d；不支持交互式终端输入。二进制输出只显示字节数，保存文件请使用截图或文件下载功能。Android 可用子命令以其内置 ADB 协议的实现范围为准。\n\n独立脚本不包含应用内的节点超时。BAT 设备脚本需要目标设备提供 base64 -d 与 sh；过长命令或 BAT 无法表达的参数会提示无法导出，可改用 Shell 导出或应用内执行。\n\n定时执行仍需保持妙联打开；Android 需保持前台。错过时间不补跑，忙时跳过，失败不自动重试。已发送的设备操作不能撤回。\n",
     "urls": {
-      "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.10/mlink-setup-1.0.10.exe",
-      "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.10/mlink-windows-1.0.10.zip",
-      "android": "https://github.com/ymltsh/MLink/releases/download/v1.0.10/mlink-1.0.10.apk",
-      "linux": "https://github.com/ymltsh/MLink/releases/download/v1.0.10/mlink-linux-x64-1.0.10.tar.gz"
+      "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.11/mlink-setup-1.0.11.exe",
+      "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.11/mlink-windows-1.0.11.zip",
+      "android": "https://github.com/ymltsh/MLink/releases/download/v1.0.11/mlink-1.0.11.apk",
+      "linux": "https://github.com/ymltsh/MLink/releases/download/v1.0.11/mlink-linux-x64-1.0.11.tar.gz"
     },
-    "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.10"
+    "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.11"
   },
   "history": [
+    {
+      "version": "1.0.10",
+      "build": 11,
+      "name": "妙联 v1.0.10",
+      "date": "2026-12-09",
+      "notes": "## 妙联 1.0.10\n\n本次更新同时提供 Windows x64、Linux x64 与 Android 控制端。\n\n- Linux 与 Android 开放“操作自动化”，与 Windows 共用节点工作流、录制重放、打开 / 结束应用、设备按键、循环及条件分支。\n- Linux 与 Android 接入工作流定时任务，支持单次、每天、每周计划，固定工作流快照和目标设备，可编辑、暂停、删除并查看执行结果。\n- Android 工作流保存与脚本导出改用系统文件选择器；打开工作流和从文件创建定时任务共用读取入口，兼容自定义 .mlink 文件。\n- 改善手机操作体验：窄屏工具栏支持左右滑动，节点支持长按拖动；横屏或软键盘压缩窗口时可整体滚动，录制预览内滑动不会同时切换标签或滚动窗口。\n- Linux 关闭窗口时增加任务确认，提醒运行中的工作流、录制窗口、未保存的修改和启用的定时任务；Android 返回退出也使用同样的任务提醒。\n- Android 定时任务只在妙联前台执行；后台到时的任务会跳过，返回前台不会补跑，并在执行前再次检查前台状态。\n\n### 使用提示\n\nWindows / Linux 定时执行需保持妙联打开、电脑唤醒及目标设备连接。Android 需保持妙联在前台、控制端唤醒和目标设备连接，不提供后台保活或系统定时唤醒。错过时间不补跑，忙时跳过，失败不自动重试。\n\nAndroid 作为控制端连接另一台已开启并授权调试的 Android 设备，无需安装命令行 ADB。工作流文件可在 Windows、Linux 和 Android 之间分享；目标设备选择和定时任务分别保存在各自控制端。\n\nLinux 解压后运行 ./code，保留 data 和 lib 目录；缺失的 ADB、scrcpy、Fastboot 可在确认安装命令后通过系统 root 授权补全。苹果平台本次不作功能适配。\n",
+      "urls": {
+        "windows": "https://github.com/ymltsh/MLink/releases/download/v1.0.10/mlink-setup-1.0.10.exe",
+        "windows_portable": "https://github.com/ymltsh/MLink/releases/download/v1.0.10/mlink-windows-1.0.10.zip",
+        "android": "https://github.com/ymltsh/MLink/releases/download/v1.0.10/mlink-1.0.10.apk",
+        "linux": "https://github.com/ymltsh/MLink/releases/download/v1.0.10/mlink-linux-x64-1.0.10.tar.gz"
+      },
+      "page": "https://github.com/ymltsh/MLink/releases/tag/v1.0.10"
+    },
     {
       "version": "1.0.9",
       "build": 10,
